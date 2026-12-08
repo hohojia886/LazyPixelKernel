@@ -1,0 +1,130 @@
+### AnyKernel3 Boot-Only Repack Script
+## Target: Pixel 8 / 8 Pro / 8a (zuma) & Pixel 9 / 9 Pro / 9 Pro XL / 9 Pro Fold / 9a (zumapro)
+## Pure GKI android14-6.1 (Linux @KVER@, 4KB page size)
+
+### AnyKernel setup
+# global properties
+properties() { '
+kernel.string=LazyPixelKernel-GKI-@KVER@ Pure GKI (BBRv3 default + fq + CAKE/ap_br_wlan2 + NTFS3 + TTL/HL)
+do.devicecheck=1
+do.modules=0
+do.systemless=0
+do.cleanup=1
+do.cleanuponabort=0
+device.name1=husky
+device.name2=shiba
+device.name3=akita
+device.name4=zuma
+device.name5=komodo
+device.name6=caiman
+device.name7=tokay
+device.name8=comet
+device.name9=tegu
+device.name10=zumapro
+supported.versions=
+supported.patchlevels=
+supported.vendorpatchlevels=
+'; } # end properties
+
+# Explicit busybox path (update-binary declares bb as local)
+[ "$AKHOME" ] || AKHOME=$PWD;
+bb=$AKHOME/tools/busybox;
+
+# OrangeFox/TWRP compatibility: fallback to /proc/bootconfig for ro.boot.* props
+ORIG_GETPROP=$(command -v getprop 2>/dev/null || true);
+_bootconfig_prop() {
+  [ -r /proc/bootconfig ] || return 1;
+  "$bb" sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" /proc/bootconfig 2>/dev/null \
+    | "$bb" head -n1 | "$bb" tr -d '"[:space:]';
+}
+getprop() {
+  local val="";
+  if [ -n "$ORIG_GETPROP" ]; then
+    val=$("$ORIG_GETPROP" "$1" 2>/dev/null);
+  fi;
+  if [ -z "$val" ]; then
+    case "$1" in
+      ro.boot.slot_suffix) val=$(_bootconfig_prop androidboot.slot_suffix);;
+      ro.boot.slot)        val=$(_bootconfig_prop androidboot.slot);;
+      ro.boot.hardware)    val=$(_bootconfig_prop androidboot.hardware);;
+    esac;
+  fi;
+  echo "$val";
+}
+
+# Boot-only repack shell variables (leave init_boot, vendor_kernel_boot, dlkm, dtbo stock)
+BLOCK=boot;
+IS_SLOT_DEVICE=1;
+RAMDISK_COMPRESSION=auto;
+PATCH_VBMETA_FLAG=auto;
+NO_MAGISK_CHECK=1;
+
+# import AnyKernel3 functions and resolve active slot $BLOCK
+. tools/ak3-core.sh;
+
+# Additional hardware check via getprop / /proc/bootconfig
+hw=$(getprop ro.boot.hardware 2>/dev/null);
+[ -n "$hw" ] || hw=$(getprop ro.hardware 2>/dev/null);
+if [ -n "$hw" ]; then
+  case "$hw" in
+    zuma|zumapro|husky|shiba|akita|komodo|caiman|tokay|comet|tegu) ;;
+    *) abort "Unsupported hardware '$hw' for LazyPixelKernel-GKI. Aborting...";;
+  esac;
+fi;
+
+# Verify bundled Image SHA256 before flashing
+ui_print "Verifying Image checksum...";
+if [ ! -f "$AKHOME/Image" ] || [ ! -f "$AKHOME/Image.sha256" ]; then
+  abort "Missing Image or Image.sha256 in archive. Aborting...";
+fi;
+expected_sha=$("$bb" awk '{print $1}' "$AKHOME/Image.sha256" 2>/dev/null);
+actual_sha=$("$bb" sha256sum "$AKHOME/Image" 2>/dev/null | "$bb" awk '{print $1}');
+if [ -z "$expected_sha" ] || [ "$actual_sha" != "$expected_sha" ]; then
+  abort "Image SHA256 mismatch (expected $expected_sha, got $actual_sha). Aborting...";
+fi;
+ui_print "Image SHA256 OK: $actual_sha";
+
+# Dump and unpack stock boot without unpacking ramdisk (boot v4 has kernel only)
+split_boot;
+
+# Back up stock boot image before modifying $BLOCK
+BACKUP_PATH="";
+if [ -d /data/local/tmp ] && touch /data/local/tmp/.ak3_wtest 2>/dev/null; then
+  rm -f /data/local/tmp/.ak3_wtest;
+  BACKUP_PATH=/data/local/tmp/boot-before.img;
+elif [ -d /tmp ] && touch /tmp/.ak3_wtest 2>/dev/null; then
+  rm -f /tmp/.ak3_wtest;
+  BACKUP_PATH=/tmp/boot-before.img;
+fi;
+if [ -n "$BACKUP_PATH" ]; then
+  if cp -f "$BOOTIMG" "$BACKUP_PATH" 2>/dev/null; then
+    chmod 600 "$BACKUP_PATH" 2>/dev/null;
+    ui_print "Stock boot backed up to $BACKUP_PATH";
+  else
+    rm -f "$BACKUP_PATH" 2>/dev/null;
+    ui_print "Warning: failed to write backup to $BACKUP_PATH (continuing)";
+  fi;
+else
+  ui_print "Warning: no writable backup location found (continuing)";
+fi;
+
+# Check stock boot for AVB 2.0 footer (AVBf magic at size - 64)
+HAD_AVBF=0;
+stock_magic=$("$bb" tail -c 64 "$BOOTIMG" 2>/dev/null | "$bb" dd bs=4 count=1 2>/dev/null);
+if [ "$stock_magic" = "AVBf" ]; then
+  HAD_AVBF=1;
+  ui_print "Detected AVB 2.0 footer (AVBf) on stock boot.";
+fi;
+
+# Repack boot with new Image (keeping header, flags, AVBf footer intact) and flash
+flash_boot;
+
+if [ "$HAD_AVBF" = 1 ]; then
+  new_magic=$("$bb" tail -c 64 "$AKHOME/boot-new.img" 2>/dev/null | "$bb" dd bs=4 count=1 2>/dev/null);
+  if [ "$new_magic" = "AVBf" ]; then
+    ui_print "Verified AVB 2.0 footer (AVBf) preserved in repacked boot.";
+  else
+    ui_print "Warning: AVBf footer not found at end of repacked boot-new.img!";
+  fi;
+fi;
+## end boot install

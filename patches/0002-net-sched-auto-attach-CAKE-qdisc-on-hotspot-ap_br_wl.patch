@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LazyPixelKernel <noreply@localhost>
+Date: Tue, 8 Dec 2026 21:01:24 +0000
+Subject: [PATCH 2/4] net: sched: auto-attach CAKE qdisc on hotspot ap_br_wlan2
+
+Change-Id: Ifa8ce049e5c3166cf43212f219b009f100a447fb
+---
+ include/net/sch_generic.h |  5 +++++
+ net/sched/sch_cake.c      | 10 +++++++++-
+ net/sched/sch_generic.c   |  9 +++++++--
+ 3 files changed, 21 insertions(+), 3 deletions(-)
+
+diff --git a/include/net/sch_generic.h b/include/net/sch_generic.h
+index 42a44365b..1b1647946 100644
+--- a/include/net/sch_generic.h
++++ b/include/net/sch_generic.h
+@@ -594,6 +594,11 @@ extern struct Qdisc_ops noop_qdisc_ops;
+ extern struct Qdisc_ops pfifo_fast_ops;
+ extern struct Qdisc_ops mq_qdisc_ops;
+ extern struct Qdisc_ops noqueue_qdisc_ops;
++#ifndef __GENKSYMS__
++#if IS_BUILTIN(CONFIG_NET_SCH_CAKE)
++extern struct Qdisc_ops cake_qdisc_ops;
++#endif
++#endif
+ extern const struct Qdisc_ops *default_qdisc_ops;
+ static inline const struct Qdisc_ops *
+ get_default_qdisc_ops(const struct net_device *dev, int ntx)
+diff --git a/net/sched/sch_cake.c b/net/sched/sch_cake.c
+index c6c03f758..9011b9fcc 100644
+--- a/net/sched/sch_cake.c
++++ b/net/sched/sch_cake.c
+@@ -2736,6 +2736,11 @@ static int cake_init(struct Qdisc *sch, struct nlattr *opt,
+ 	sch->limit = 10240;
+ 	q->tin_mode = CAKE_DIFFSERV_DIFFSERV3;
+ 	q->flow_mode  = CAKE_FLOW_TRIPLE;
++#if IS_ENABLED(CONFIG_NF_CONNTRACK)
++	if (!opt && qdisc_dev(sch) &&
++	    strcmp(qdisc_dev(sch)->name, "ap_br_wlan2") == 0)
++		q->flow_mode |= CAKE_FLOW_NAT_FLAG;
++#endif
+ 
+ 	q->rate_bps = 0; /* unlimited by default */
+ 
+@@ -3117,7 +3122,10 @@ static const struct Qdisc_class_ops cake_class_ops = {
+ 	.walk		=	cake_walk,
+ };
+ 
+-static struct Qdisc_ops cake_qdisc_ops __read_mostly = {
++#if !IS_BUILTIN(CONFIG_NET_SCH_CAKE)
++static
++#endif
++struct Qdisc_ops cake_qdisc_ops __read_mostly = {
+ 	.cl_ops		=	&cake_class_ops,
+ 	.id		=	"cake",
+ 	.priv_size	=	sizeof(struct cake_sched_data),
+diff --git a/net/sched/sch_generic.c b/net/sched/sch_generic.c
+index a727e62ea..8051cea25 100644
+--- a/net/sched/sch_generic.c
++++ b/net/sched/sch_generic.c
+@@ -1159,11 +1159,16 @@ static void shutdown_scheduler_queue(struct net_device *dev,
+ 
+ static void attach_one_default_qdisc(struct net_device *dev,
+ 				     struct netdev_queue *dev_queue,
+-				     void *_unused)
++				     void *_fallback)
+ {
+ 	struct Qdisc *qdisc;
+ 	const struct Qdisc_ops *ops = default_qdisc_ops;
+ 
++#if IS_BUILTIN(CONFIG_NET_SCH_CAKE)
++	if (!_fallback && strcmp(dev->name, "ap_br_wlan2") == 0)
++		ops = &cake_qdisc_ops;
++	else
++#endif
+ 	if (dev->priv_flags & IFF_NO_QUEUE)
+ 		ops = &noqueue_qdisc_ops;
+ 	else if(dev->type == ARPHRD_CAN)
+@@ -1206,7 +1211,7 @@ static void attach_default_qdiscs(struct net_device *dev)
+ 			    default_qdisc_ops->id, noqueue_qdisc_ops.id);
+ 		netdev_for_each_tx_queue(dev, shutdown_scheduler_queue, &noop_qdisc);
+ 		dev->priv_flags |= IFF_NO_QUEUE;
+-		netdev_for_each_tx_queue(dev, attach_one_default_qdisc, NULL);
++		netdev_for_each_tx_queue(dev, attach_one_default_qdisc, (void *)1);
+ 		qdisc = rtnl_dereference(txq->qdisc_sleeping);
+ 		rcu_assign_pointer(dev->qdisc, qdisc);
+ 		qdisc_refcount_inc(qdisc);
