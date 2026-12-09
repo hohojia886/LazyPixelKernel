@@ -2,15 +2,16 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LazyPixelKernel <noreply@localhost>
 Date: Tue, 8 Dec 2026 21:02:31 +0000
 Subject: [PATCH] arm64: gki_defconfig: enable TTL/HL, BBRv3 (default), BBR,
- Westwood, CAKE, NTFS3, default fq, and power-efficient workqueues
+ Westwood, CAKE, NTFS3, default fq, power-efficient workqueues, and deferrable
+ KFENCE
 
-Change-Id: Idd901462f10ccb1d64c31bd4f0a4f0fb2c234d02
+Change-Id: I019c4cf256bb2355856b8e33622833bcb9e56127
 ---
- arch/arm64/configs/gki_defconfig | 16 ++++++++++++++++
- 1 file changed, 16 insertions(+)
+ arch/arm64/configs/gki_defconfig | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
 
 diff --git a/arch/arm64/configs/gki_defconfig b/arch/arm64/configs/gki_defconfig
-index 0d6a1619a..67ea193c4 100644
+index 0d6a1619a..db781e0dc 100644
 --- a/arch/arm64/configs/gki_defconfig
 +++ b/arch/arm64/configs/gki_defconfig
 @@ -76,6 +76,7 @@ CONFIG_PM_WAKELOCKS_LIMIT=0
@@ -73,6 +74,14 @@ index 0d6a1619a..67ea193c4 100644
  CONFIG_TMPFS=y
  # CONFIG_EFIVAR_FS is not set
  CONFIG_PSTORE=y
+@@ -764,6 +780,7 @@ CONFIG_KASAN_HW_TAGS=y
+ CONFIG_KFENCE=y
+ CONFIG_KFENCE_SAMPLE_INTERVAL=500
+ CONFIG_KFENCE_NUM_OBJECTS=63
++CONFIG_KFENCE_DEFERRABLE=y
+ CONFIG_KFENCE_STATIC_KEYS=y
+ CONFIG_PANIC_ON_OOPS=y
+ CONFIG_PANIC_TIMEOUT=-1
 -- 
 2.56.1
 

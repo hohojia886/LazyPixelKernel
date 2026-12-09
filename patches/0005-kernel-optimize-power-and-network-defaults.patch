@@ -1,18 +1,21 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LazyPixelKernel <noreply@localhost>
 Date: Wed, 9 Dec 2026 16:24:23 +0000
-Subject: [PATCH] kernel: optimize default client ECN and vmstat interval
+Subject: [PATCH] kernel: optimize default client ECN, TCP idle cwnd, and
+ vmstat interval
 
 - Enable client-initiated TCP ECN negotiation by default
   (net.ipv4.tcp_ecn = 1, keeping tcp_ecn_fallback = 1)
+- Disable TCP slow-start after idle by default
+  (net.ipv4.tcp_slow_start_after_idle = 0) for cubic/westwood/reno
 - Raise default vm.stat_interval from 1s (HZ) to 5s (5 * HZ)
   to reduce active-state periodic vmstat polling overhead
 
-Change-Id: Iaef244c93452afbb314c49e2f27addf3c6e17bfb
+Change-Id: Ib2cd9ccfd9cf06234e2c0ea2eaa0df42656a4236
 ---
  mm/vmstat.c         | 2 +-
- net/ipv4/tcp_ipv4.c | 2 +-
- 2 files changed, 2 insertions(+), 2 deletions(-)
+ net/ipv4/tcp_ipv4.c | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
 
 diff --git a/mm/vmstat.c b/mm/vmstat.c
 index 691b7aae1..ba2ba2f2a 100644
@@ -28,7 +31,7 @@ index 691b7aae1..ba2ba2f2a 100644
  #ifdef CONFIG_PROC_FS
  static void refresh_vm_stats(struct work_struct *work)
 diff --git a/net/ipv4/tcp_ipv4.c b/net/ipv4/tcp_ipv4.c
-index be7f12a1b..fc54bed6f 100644
+index be7f12a1b..27cd14392 100644
 --- a/net/ipv4/tcp_ipv4.c
 +++ b/net/ipv4/tcp_ipv4.c
 @@ -3156,7 +3156,7 @@ static void __net_init tcp_set_hashinfo(struct net *net)
@@ -40,6 +43,15 @@ index be7f12a1b..fc54bed6f 100644
  	net->ipv4.sysctl_tcp_ecn_fallback = 1;
  
  	net->ipv4.sysctl_tcp_base_mss = TCP_BASE_MSS;
+@@ -3189,7 +3189,7 @@ static int __net_init tcp_sk_init(struct net *net)
+ 	net->ipv4.sysctl_tcp_timestamps = 1;
+ 	net->ipv4.sysctl_tcp_early_retrans = 3;
+ 	net->ipv4.sysctl_tcp_recovery = TCP_RACK_LOSS_DETECTION;
+-	net->ipv4.sysctl_tcp_slow_start_after_idle = 1; /* By default, RFC2861 behavior.  */
++	net->ipv4.sysctl_tcp_slow_start_after_idle = 0;
+ 	net->ipv4.sysctl_tcp_retrans_collapse = 1;
+ 	net->ipv4.sysctl_tcp_max_reordering = 300;
+ 	net->ipv4.sysctl_tcp_dsack = 1;
 -- 
 2.56.1
 
