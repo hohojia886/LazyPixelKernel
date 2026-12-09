@@ -11,6 +11,7 @@ Pure GKI (`android14-6.1`) custom kernel patches, universal AnyKernel3 packaging
 - **Built-in CAKE Qdisc (Auto-Attached on Hotspot `ap_br_wlan2`)**: Enables `CONFIG_NET_SCH_CAKE=y` and automatically attaches `cake` (`diffserv3`, `triple-isolate`, `nat` via `CONFIG_NF_CONNTRACK`) whenever Wi-Fi Hotspot creates the `ap_br_wlan2` bridge interface, and automatically tears it down when Hotspot turns off. All other interfaces retain `fq`. Because `ap_br_wlan2` defaults to unshaped (`unlimited`) mode, you can optionally cap hotspot bandwidth from a root shell via `tc qdisc change dev ap_br_wlan2 root cake bandwidth <rate>`.
 - **Native NTFS3 Read/Write Support**: Enables `CONFIG_NTFS3_FS=y` and `CONFIG_NTFS3_LZX_XPRESS=y` for native NTFS mounting with read/write and LZX/XPRESS decompression support.
 - **`iptables` / `ip6tables` TTL & HL Mangle**: Enables `CONFIG_IP_NF_TARGET_TTL`, `CONFIG_IP6_NF_MATCH_HL`, `CONFIG_IP6_NF_TARGET_HL`, `CONFIG_NETFILTER_XT_TARGET_HL`, and `CONFIG_NETFILTER_XT_MATCH_HL`.
+- **Power & Network Defaults**: Enables power-efficient workqueues (`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y` -> `workqueue.power_efficient = Y`), sets client-initiated TCP ECN (`net.ipv4.tcp_ecn = 1` with `tcp_ecn_fallback = 1` preserved), and raises `vm.stat_interval = 5` (5 seconds) to reduce active-state periodic vmstat polling overhead.
 
 ## Built-in Options
 
@@ -44,6 +45,14 @@ Pure GKI (`android14-6.1`) custom kernel patches, universal AnyKernel3 packaging
 
 - **`iptables` / `ip6tables` TTL & HL Mangle**: `CONFIG_IP_NF_TARGET_TTL=y`, `CONFIG_IP6_NF_MATCH_HL=y`, `CONFIG_IP6_NF_TARGET_HL=y`, `CONFIG_NETFILTER_XT_TARGET_HL=y`, `CONFIG_NETFILTER_XT_MATCH_HL=y`
 - **Native NTFS3 R/W**: `CONFIG_NTFS3_FS=y`, `CONFIG_NTFS3_LZX_XPRESS=y`
+
+### Power & Runtime Defaults
+
+| Parameter | Default | Override Method | Notes |
+|---|---|---|---|
+| `workqueue.power_efficient` | `Y` | Kernel cmdline (`workqueue.power_efficient=0`) | Enabled via `CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`; runs `WQ_POWER_EFFICIENT` queues unbound on already-awake CPUs |
+| `net.ipv4.tcp_ecn` | `1` | `sysctl -w net.ipv4.tcp_ecn=2` | Client-initiated ECN negotiation enabled (`tcp_ecn_fallback = 1` kept active) |
+| `vm.stat_interval` | `5` | `sysctl -w vm.stat_interval=1` | 5-second vmstat update interval (up from 1s `HZ`) |
 
 ## Supported Devices
 
@@ -89,6 +98,9 @@ cat /proc/version
 cat /proc/sys/net/core/default_qdisc                         # fq
 cat /proc/sys/net/ipv4/tcp_available_congestion_control     # contains reno, bbr3, bbr, westwood, cubic
 cat /proc/sys/net/ipv4/tcp_congestion_control               # defaults to bbr3
+cat /sys/module/workqueue/parameters/power_efficient        # Y
+cat /proc/sys/net/ipv4/tcp_ecn                              # 1
+cat /proc/sys/vm/stat_interval                              # 5
 grep ntfs3 /proc/filesystems
 # Enable Wi-Fi Hotspot first, then verify CAKE auto-attachment on ap_br_wlan2:
 tc qdisc show dev ap_br_wlan2

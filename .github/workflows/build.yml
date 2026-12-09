@@ -79,10 +79,18 @@ jobs:
     steps:
       - name: Free runner disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
-            /usr/local/share/chromium /usr/local/lib/node_modules || true
-          docker system prune -af || true
+          for dir in \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost \
+            /usr/local/share/chromium \
+            /usr/local/lib/node_modules; do
+            (sudo rm -rf "$dir" || true) &
+          done
+          (docker system prune -af || true) &
+          wait
           df -h
 
       - name: Install build dependencies and repo tool
@@ -99,6 +107,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: lazy-src
+
+      - name: Cache packaging tools (AnyKernel3 & Magisk)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/pkg_cache
+          key: pkg-cache-${{ runner.os }}-${{ hashFiles('lazy-src/packaging/make-zip.sh') }}
 
       - name: Sync AOSP kernel tree
         run: |
@@ -170,6 +184,7 @@ jobs:
             - Built-in CAKE qdisc auto-attached on hotspot bridge \`ap_br_wlan2\` (\`diffserv3\`, \`triple-isolate\`, \`nat\`)
             - Native NTFS3 read/write filesystem support with LZX/XPRESS decompression
             - \`iptables\`/\`ip6tables\` mangle TTL & HL targets/matches
+            - Power & network defaults: power-efficient workqueues (\`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y\`), client TCP ECN (\`net.ipv4.tcp_ecn = 1\`, fallback intact), and \`vm.stat_interval = 5\`
             - Disabled protected exports enforcement (0 KMI CRC mismatches)
           - **Supported Devices**: Pixel 8 / 8 Pro / 8a (\`zuma\`), Pixel 9 / 9 Pro / 9 Pro XL / 9 Pro Fold / 9a (\`zumapro\`)
           - **ZIP SHA256**: \`${ZIP_SHA}\`
@@ -180,6 +195,9 @@ jobs:
           cat /proc/sys/net/core/default_qdisc
           cat /proc/sys/net/ipv4/tcp_available_congestion_control
           cat /proc/sys/net/ipv4/tcp_congestion_control
+          cat /sys/module/workqueue/parameters/power_efficient
+          cat /proc/sys/net/ipv4/tcp_ecn
+          cat /proc/sys/vm/stat_interval
           tc qdisc show dev ap_br_wlan2   # run after enabling Wi-Fi Hotspot
           grep ntfs3 /proc/filesystems
           \`\`\`

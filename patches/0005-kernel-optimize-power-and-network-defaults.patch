@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LazyPixelKernel <noreply@localhost>
+Date: Wed, 9 Dec 2026 16:24:23 +0000
+Subject: [PATCH] kernel: optimize default client ECN and vmstat interval
+
+- Enable client-initiated TCP ECN negotiation by default
+  (net.ipv4.tcp_ecn = 1, keeping tcp_ecn_fallback = 1)
+- Raise default vm.stat_interval from 1s (HZ) to 5s (5 * HZ)
+  to reduce active-state periodic vmstat polling overhead
+
+Change-Id: Iaef244c93452afbb314c49e2f27addf3c6e17bfb
+---
+ mm/vmstat.c         | 2 +-
+ net/ipv4/tcp_ipv4.c | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/mm/vmstat.c b/mm/vmstat.c
+index 691b7aae1..ba2ba2f2a 100644
+--- a/mm/vmstat.c
++++ b/mm/vmstat.c
+@@ -1864,7 +1864,7 @@ static const struct seq_operations vmstat_op = {
+ 
+ #ifdef CONFIG_SMP
+ static DEFINE_PER_CPU(struct delayed_work, vmstat_work);
+-int sysctl_stat_interval __read_mostly = HZ;
++int sysctl_stat_interval __read_mostly = 5 * HZ;
+ 
+ #ifdef CONFIG_PROC_FS
+ static void refresh_vm_stats(struct work_struct *work)
+diff --git a/net/ipv4/tcp_ipv4.c b/net/ipv4/tcp_ipv4.c
+index be7f12a1b..fc54bed6f 100644
+--- a/net/ipv4/tcp_ipv4.c
++++ b/net/ipv4/tcp_ipv4.c
+@@ -3156,7 +3156,7 @@ static void __net_init tcp_set_hashinfo(struct net *net)
+ 
+ static int __net_init tcp_sk_init(struct net *net)
+ {
+-	net->ipv4.sysctl_tcp_ecn = 2;
++	net->ipv4.sysctl_tcp_ecn = 1;
+ 	net->ipv4.sysctl_tcp_ecn_fallback = 1;
+ 
+ 	net->ipv4.sysctl_tcp_base_mss = TCP_BASE_MSS;
+-- 
+2.56.1
+

@@ -2,18 +2,26 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LazyPixelKernel <noreply@localhost>
 Date: Tue, 8 Dec 2026 21:02:31 +0000
 Subject: [PATCH] arm64: gki_defconfig: enable TTL/HL, BBRv3 (default), BBR,
- Westwood, CAKE, NTFS3, and default fq
+ Westwood, CAKE, NTFS3, default fq, and power-efficient workqueues
 
-Change-Id: I724832df607165e075fd1d8626505045c68faea2
+Change-Id: Idd901462f10ccb1d64c31bd4f0a4f0fb2c234d02
 ---
- arch/arm64/configs/gki_defconfig | 15 +++++++++++++++
- 1 file changed, 15 insertions(+)
+ arch/arm64/configs/gki_defconfig | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
 
 diff --git a/arch/arm64/configs/gki_defconfig b/arch/arm64/configs/gki_defconfig
-index 0d6a1619a..eb0cf2bc5 100644
+index 0d6a1619a..67ea193c4 100644
 --- a/arch/arm64/configs/gki_defconfig
 +++ b/arch/arm64/configs/gki_defconfig
-@@ -159,6 +159,13 @@ CONFIG_NET_IPVTI=y
+@@ -76,6 +76,7 @@ CONFIG_PM_WAKELOCKS_LIMIT=0
+ # CONFIG_PM_WAKELOCKS_GC is not set
+ CONFIG_PM_DEBUG=y
+ CONFIG_PM_ADVANCED_DEBUG=y
++CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
+ CONFIG_ENERGY_MODEL=y
+ CONFIG_CPU_IDLE=y
+ CONFIG_CPU_IDLE_GOV_MENU=y
+@@ -159,6 +160,13 @@ CONFIG_NET_IPVTI=y
  CONFIG_INET_ESP=y
  CONFIG_INET_UDP_DIAG=y
  CONFIG_INET_DIAG_DESTROY=y
@@ -27,7 +35,7 @@ index 0d6a1619a..eb0cf2bc5 100644
  CONFIG_IPV6_ROUTER_PREF=y
  CONFIG_IPV6_ROUTE_INFO=y
  CONFIG_IPV6_OPTIMISTIC_DAD=y
-@@ -237,13 +244,16 @@ CONFIG_IP_NF_TARGET_MASQUERADE=y
+@@ -237,13 +245,16 @@ CONFIG_IP_NF_TARGET_MASQUERADE=y
  CONFIG_IP_NF_TARGET_NETMAP=y
  CONFIG_IP_NF_TARGET_REDIRECT=y
  CONFIG_IP_NF_MANGLE=y
@@ -44,7 +52,7 @@ index 0d6a1619a..eb0cf2bc5 100644
  CONFIG_IP6_NF_FILTER=y
  CONFIG_IP6_NF_TARGET_REJECT=y
  CONFIG_IP6_NF_MANGLE=y
-@@ -265,8 +275,11 @@ CONFIG_NET_SCH_TBF=y
+@@ -265,8 +276,11 @@ CONFIG_NET_SCH_TBF=y
  CONFIG_NET_SCH_NETEM=y
  CONFIG_NET_SCH_CODEL=y
  CONFIG_NET_SCH_FQ_CODEL=y
@@ -56,7 +64,7 @@ index 0d6a1619a..eb0cf2bc5 100644
  CONFIG_NET_CLS_BASIC=y
  CONFIG_NET_CLS_FW=y
  CONFIG_NET_CLS_U32=y
-@@ -649,6 +662,8 @@ CONFIG_INCREMENTAL_FS=y
+@@ -649,6 +663,8 @@ CONFIG_INCREMENTAL_FS=y
  CONFIG_MSDOS_FS=y
  CONFIG_VFAT_FS=y
  CONFIG_EXFAT_FS=y
