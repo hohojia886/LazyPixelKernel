@@ -165,7 +165,7 @@ jobs:
           - **Kernel Release**: \`${KREL}\`
           - **Features**:
             - Pure GKI \`boot\`-only AnyKernel3 repack (leaves \`init_boot\`, \`vendor_boot\`, \`vendor_dlkm\`, \`system_dlkm\`, \`dtbo\` untouched)
-            - KMI-safe TCP BBRv3 with \`bbr3_sock_priv\` lifecycle safety (\`bbr3\` default, \`cubic\` / \`reno\` available)
+            - KMI-safe TCP BBRv3 with \`bbr3_sock_priv\` lifecycle safety (\`bbr3\` default; \`bbr\`, \`westwood\`, \`cubic\`, \`reno\` also built in)
             - Default qdisc \`fq\` (\`CONFIG_NET_SCH_DEFAULT=y\`, \`CONFIG_DEFAULT_FQ=y\`)
             - Built-in CAKE qdisc auto-attached on hotspot bridge \`ap_br_wlan2\` (\`diffserv3\`, \`triple-isolate\`, \`nat\`)
             - Native NTFS3 read/write filesystem support with LZX/XPRESS decompression

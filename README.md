@@ -6,11 +6,44 @@ Pure GKI (`android14-6.1`) custom kernel patches, universal AnyKernel3 packaging
 
 - **Pure GKI `boot`-only Mode**: Repacks only the kernel `Image` into `boot` via AnyKernel3, leaving `init_boot` (KernelSU LKM), `vendor_boot` (OrangeFox / TWRP), `vendor_kernel_boot`, `vendor_dlkm`, `system_dlkm`, and `dtbo` untouched.
 - **Full Stock KMI Compatibility**: Preserves `MODVERSIONS` and keeps zero CRC drift across both Google GKI (`abi_gki_aarch64.stg`) and Pixel (`abi_gki_aarch64_pixel`) ABI symbol lists via `#ifndef __GENKSYMS__` and `ANDROID_KABI_USE` guards. Disables protected exports enforcement so stock signed `system_dlkm` / `vendor_dlkm` modules load normally.
-- **KMI-safe TCP BBRv3 (`bbr3` Default) with `bbr3_sock_priv` Safety**: Enables `CONFIG_TCP_CONG_BBR3=y` and `CONFIG_DEFAULT_BBR3=y` (`net.ipv4.tcp_congestion_control = bbr3` by default; `cubic` and `reno` remain available via sysctl). Allocates `struct bbr3` state off the 104-byte `icsk_ca_priv` space using an owner- and magic-tagged `struct bbr3_sock_priv` header to prevent pointer aliasing or double-free on passively opened `sk_clone_lock()` child sockets.
+- **KMI-safe TCP BBRv3 (`bbr3` Default) with `bbr3_sock_priv` Safety**: Enables `CONFIG_TCP_CONG_BBR3=y` and `CONFIG_DEFAULT_BBR3=y` (`net.ipv4.tcp_congestion_control = bbr3` by default), alongside built-in `bbr` (BBRv1), `westwood` (TCP Westwood+), `cubic`, and `reno` selectable at runtime via `sysctl`. Allocates `struct bbr3` state off the 104-byte `icsk_ca_priv` space using an owner- and magic-tagged `struct bbr3_sock_priv` header to prevent pointer aliasing or double-free on passively opened `sk_clone_lock()` child sockets.
 - **Default `fq` Qdisc**: Enables `CONFIG_NET_SCH_DEFAULT=y` and `CONFIG_DEFAULT_FQ=y` (`net.core.default_qdisc = fq`) for packet pacing alongside BBRv3.
 - **Built-in CAKE Qdisc (Auto-Attached on Hotspot `ap_br_wlan2`)**: Enables `CONFIG_NET_SCH_CAKE=y` and automatically attaches `cake` (`diffserv3`, `triple-isolate`, `nat` via `CONFIG_NF_CONNTRACK`) whenever Wi-Fi Hotspot creates the `ap_br_wlan2` bridge interface, and automatically tears it down when Hotspot turns off. All other interfaces retain `fq`. Because `ap_br_wlan2` defaults to unshaped (`unlimited`) mode, you can optionally cap hotspot bandwidth from a root shell via `tc qdisc change dev ap_br_wlan2 root cake bandwidth <rate>`.
 - **Native NTFS3 Read/Write Support**: Enables `CONFIG_NTFS3_FS=y` and `CONFIG_NTFS3_LZX_XPRESS=y` for native NTFS mounting with read/write and LZX/XPRESS decompression support.
 - **`iptables` / `ip6tables` TTL & HL Mangle**: Enables `CONFIG_IP_NF_TARGET_TTL`, `CONFIG_IP6_NF_MATCH_HL`, `CONFIG_IP6_NF_TARGET_HL`, `CONFIG_NETFILTER_XT_TARGET_HL`, and `CONFIG_NETFILTER_XT_MATCH_HL`.
+
+## Built-in Options
+
+### TCP Congestion Control (`net.ipv4.tcp_congestion_control`)
+
+| Algorithm | Status | Kernel Config | Notes |
+|---|---|---|---|
+| `bbr3` | **Default** | `CONFIG_TCP_CONG_BBR3=y`, `CONFIG_DEFAULT_BBR3=y` | BBRv3 with `bbr3_sock_priv` lifecycle guard |
+| `bbr` | Built-in | `CONFIG_TCP_CONG_BBR=y` | Original BBRv1 |
+| `westwood` | Built-in | `CONFIG_TCP_CONG_WESTWOOD=y` | TCP Westwood+ for wireless and cellular loss resilience |
+| `cubic` | Built-in | `CONFIG_TCP_CONG_CUBIC=y` | Standard Linux CUBIC |
+| `reno` | Built-in | Always built in | Baseline TCP Reno |
+
+### Packet Schedulers / Qdiscs (`net.core.default_qdisc` & `tc qdisc`)
+
+| Qdisc | Status | Kernel Config | Notes |
+|---|---|---|---|
+| `fq` | **Global Default** | `CONFIG_NET_SCH_FQ=y`, `CONFIG_NET_SCH_DEFAULT=y`, `CONFIG_DEFAULT_FQ=y` | Fair Queue pacing for BBRv3 / BBR |
+| `cake` | **Auto on `ap_br_wlan2`** | `CONFIG_NET_SCH_CAKE=y` | Automatically attached to Wi-Fi Hotspot bridge (`diffserv3`, `triple-isolate`, `nat`) |
+| `fq_codel` | Built-in | `CONFIG_NET_SCH_FQ_CODEL=y` | Fair Queuing Controlled Delay (GKI `gki_defconfig`) |
+| `codel` | Built-in | `CONFIG_NET_SCH_CODEL=y` | Controlled Delay AQM (GKI `gki_defconfig`) |
+| `htb` | Built-in | `CONFIG_NET_SCH_HTB=y` | Hierarchy Token Bucket traffic shaper |
+| `prio` | Built-in | `CONFIG_NET_SCH_PRIO=y` | Priority band scheduler |
+| `multiq` | Built-in | `CONFIG_NET_SCH_MULTIQ=y` | Hardware multi-queue scheduler |
+| `sfq` | Built-in | `CONFIG_NET_SCH_SFQ=y` | Stochastic Fairness Queueing |
+| `tbf` | Built-in | `CONFIG_NET_SCH_TBF=y` | Token Bucket Filter rate limiter |
+| `netem` | Built-in | `CONFIG_NET_SCH_NETEM=y` | Network emulator |
+| `ingress` / `clsact` | Built-in | `CONFIG_NET_SCH_INGRESS=y` | Ingress qdisc and ingress/egress BPF/filter hook (`clsact`) |
+
+### Netfilter & Filesystem Extras
+
+- **`iptables` / `ip6tables` TTL & HL Mangle**: `CONFIG_IP_NF_TARGET_TTL=y`, `CONFIG_IP6_NF_MATCH_HL=y`, `CONFIG_IP6_NF_TARGET_HL=y`, `CONFIG_NETFILTER_XT_TARGET_HL=y`, `CONFIG_NETFILTER_XT_MATCH_HL=y`
+- **Native NTFS3 R/W**: `CONFIG_NTFS3_FS=y`, `CONFIG_NTFS3_LZX_XPRESS=y`
 
 ## Supported Devices
 
@@ -53,18 +86,18 @@ python3 /path/to/LazyPixelKernel/scripts/verify-kernel.py \
 
 ```sh
 cat /proc/version
-cat /proc/sys/net/core/default_qdisc
-cat /proc/sys/net/ipv4/tcp_available_congestion_control
-cat /proc/sys/net/ipv4/tcp_congestion_control   # defaults to bbr3
+cat /proc/sys/net/core/default_qdisc                         # fq
+cat /proc/sys/net/ipv4/tcp_available_congestion_control     # contains reno, bbr3, bbr, westwood, cubic
+cat /proc/sys/net/ipv4/tcp_congestion_control               # defaults to bbr3
 grep ntfs3 /proc/filesystems
 # Enable Wi-Fi Hotspot first, then verify CAKE auto-attachment on ap_br_wlan2:
 tc qdisc show dev ap_br_wlan2
 ```
 
-3. Optional: switch TCP congestion control back to `cubic` at runtime if needed:
+3. Optional: switch TCP congestion control at runtime (e.g., to `bbr`, `westwood`, or `cubic`) if needed:
 
 ```sh
-su -c 'sysctl -w net.ipv4.tcp_congestion_control=cubic'
+su -c 'sysctl -w net.ipv4.tcp_congestion_control=bbr'       # or westwood / cubic / bbr3
 ```
 
 ## Acknowledgements
