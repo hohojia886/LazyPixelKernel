@@ -143,3 +143,4 @@ su -c 'sysctl -w net.ipv4.tcp_congestion_control=bbr'       # 或 westwood / cub
 - **AnyKernel3** — 由 osm0sis 開發的純 `boot` 可刷入 ZIP 打包安裝框架（[github.com/osm0sis/AnyKernel3](https://github.com/osm0sis/AnyKernel3)）。
 - **Magisk** — 隨包附帶之靜態編譯 `aarch64` 版 `magiskboot` 與 `busybox` 執行檔，用於裝置端 `boot` 映像檔解包／重打包並保留 AVB 2.0 頁尾簽章結構（[github.com/topjohnwu/Magisk](https://github.com/topjohnwu/Magisk)）。
 - **Linux 核心上游貢獻者** — CAKE 佇列排程器（`net/sched/sch_cake.c`，Jonathan Morton、Toke Høiland-Jørgensen 與 Bufferbloat 專案）以及 Paragon NTFS3 檔案系統驅動程式（`fs/ntfs3`，Konstantin Komarov）。
+- **Google Antigravity** — 協助核心修補開發、KMI 驗證工具鏈、CI 自動化與技術文件撰寫之 AI 程式開發助理。

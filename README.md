@@ -143,3 +143,4 @@ This project directly uses source code, design patterns, and tooling from the fo
 - **AnyKernel3** — `boot`-only flashable ZIP installation framework by osm0sis ([github.com/osm0sis/AnyKernel3](https://github.com/osm0sis/AnyKernel3)).
 - **Magisk** — Static `aarch64` `magiskboot` and `busybox` binaries bundled for on-device `boot` unpacking/repacking and AVB 2.0 footer preservation ([github.com/topjohnwu/Magisk](https://github.com/topjohnwu/Magisk)).
 - **Linux Kernel Upstream Contributors** — CAKE (`net/sched/sch_cake.c`, Jonathan Morton, Toke Høiland-Jørgensen, and the Bufferbloat project) and the Paragon NTFS3 filesystem driver (`fs/ntfs3`, Konstantin Komarov).
+- **Google Antigravity** — AI coding assistant used for kernel patch engineering, KMI verification tooling, CI automation, and documentation.
