@@ -1,11 +1,11 @@
 # LazyPixelKernel
 
-Pure GKI (`android14-6.1`) custom kernel patches, universal AnyKernel3 packaging (`lazy-pixel-kernel-gki-<KVER>-r<N>.zip`), and GitHub Actions automated build pipeline for Google Pixel 7, Pixel 8, and Pixel 9 series devices.
+Pure GKI (`android14-6.1`) custom kernel patches, universal AnyKernel3 packaging (`lazy-pixel-kernel-gki-<KVER>-r<N>.zip`), and GitHub Actions automated build pipeline for Google Pixel 7, Pixel 8, and Pixel 9 series devices running Android 17 or later.
 
 ## Features & Architecture
 
 - **Pure GKI `boot`-only Mode**: Repacks only the kernel `Image` into `boot` via AnyKernel3, leaving `init_boot` (KernelSU LKM), `vendor_boot` (OrangeFox / TWRP), `vendor_kernel_boot`, `vendor_dlkm`, `system_dlkm`, and `dtbo` untouched.
-- **Pre-Flash Kernel Version Safety Guard**: Before modifying `boot`, AnyKernel3 unpacks the target `boot` image and verifies its kernel `major.minor` version matches `6.1.x` (rejecting mismatched kernels such as older `5.10` Pixel 7 builds or `6.12` builds).
+- **Pre-Flash Kernel Version Safety Guard**: Before modifying `boot`, AnyKernel3 unpacks the target `boot` image and verifies its kernel `major.minor` version matches `6.1.x` (aborting before flashing if a mismatched kernel branch is detected).
 - **Full Stock KMI Compatibility**: Preserves `MODVERSIONS` and keeps zero CRC drift across both Google GKI (`abi_gki_aarch64.stg`) and Pixel (`abi_gki_aarch64_pixel`) ABI symbol lists via `#ifndef __GENKSYMS__` and `ANDROID_KABI_USE` guards. Disables protected exports enforcement so stock signed `system_dlkm` / `vendor_dlkm` modules load normally.
 - **KMI-safe TCP BBRv3 (`bbr3` Default) with `bbr3_sock_priv` Safety**: Enables `CONFIG_TCP_CONG_BBR3=y` and `CONFIG_DEFAULT_BBR3=y` (`net.ipv4.tcp_congestion_control = bbr3` by default), alongside built-in `bbr` (BBRv1), `westwood` (TCP Westwood+), `cubic`, and `reno` selectable at runtime via `sysctl`. Allocates `struct bbr3` state off the 104-byte `icsk_ca_priv` space using an owner- and magic-tagged `struct bbr3_sock_priv` header to prevent pointer aliasing or double-free on passively opened `sk_clone_lock()` child sockets. See [`BBRv3.md`](BBRv3.md) for the full technical architecture, KMI workaround walkthrough, and porting guide.
 - **Default `fq` Qdisc**: Enables `CONFIG_NET_SCH_DEFAULT=y` and `CONFIG_DEFAULT_FQ=y` (`net.core.default_qdisc = fq`) for packet pacing alongside BBRv3.
@@ -59,7 +59,7 @@ Pure GKI (`android14-6.1`) custom kernel patches, universal AnyKernel3 packaging
 
 ## Supported Devices
 
-A single universal ZIP (`lazy-pixel-kernel-gki-<KVER>-r<N>.zip`) covers all supported `android14-6.1` Pixel devices:
+A single universal ZIP (`lazy-pixel-kernel-gki-<KVER>-r<N>.zip`) covers all supported `android14-6.1` Pixel devices running **Android 17 or later**:
 
 ### Verified on Hardware
 
@@ -68,7 +68,7 @@ A single universal ZIP (`lazy-pixel-kernel-gki-<KVER>-r<N>.zip`) covers all supp
 
 ### Theoretical Support (Untested on Hardware)
 
-- **Pixel 7 Series (`gs201`)**: Pixel 7 (`panther`), Pixel 7 Pro (`cheetah`), Pixel 7a (`lynx`) — requires stock Android 15 QPR2+ (March 2025+) running `android14-6.1` (`6.1.*`); untested on hardware, and AnyKernel3 rejects flashing onto older `5.10` installations.
+- **Pixel 7 Series (`gs201`)**: Pixel 7 (`panther`), Pixel 7 Pro (`cheetah`), Pixel 7a (`lynx`)
 
 ## Upstream Tracking & GitHub Actions CI
 
