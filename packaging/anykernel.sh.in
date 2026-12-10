@@ -1,26 +1,17 @@
 ### AnyKernel3 Boot-Only Repack Script
-## Target: Pixel 8 / 8 Pro / 8a (zuma) & Pixel 9 / 9 Pro / 9 Pro XL / 9 Pro Fold / 9a (zumapro)
-## Pure GKI android14-6.1 (Linux @KVER@, 4KB page size)
+## Target: @SUPPORTED_LABEL@
+## Pure GKI (@KMAJOR@, Linux @KVER@@REV_SUFFIX@, 4KB page size)
 
 ### AnyKernel setup
 # global properties
 properties() { '
-kernel.string=LazyPixelKernel-GKI-@KVER@ Pure GKI (BBRv3 default + fq + CAKE/ap_br_wlan2 + NTFS3 + TTL/HL)
+kernel.string=lazy-pixel-kernel-gki-@KVER@@REV_SUFFIX@ Pure GKI (BBRv3 default + fq + CAKE/ap_br_* + NTFS3 + TTL/HL)
 do.devicecheck=1
 do.modules=0
 do.systemless=0
 do.cleanup=1
 do.cleanuponabort=0
-device.name1=husky
-device.name2=shiba
-device.name3=akita
-device.name4=zuma
-device.name5=komodo
-device.name6=caiman
-device.name7=tokay
-device.name8=comet
-device.name9=tegu
-device.name10=zumapro
+@DEVICE_PROPERTIES@
 supported.versions=
 supported.patchlevels=
 supported.vendorpatchlevels=
@@ -67,8 +58,8 @@ hw=$(getprop ro.boot.hardware 2>/dev/null);
 [ -n "$hw" ] || hw=$(getprop ro.hardware 2>/dev/null);
 if [ -n "$hw" ]; then
   case "$hw" in
-    zuma|zumapro|husky|shiba|akita|komodo|caiman|tokay|comet|tegu) ;;
-    *) abort "Unsupported hardware '$hw' for LazyPixelKernel-GKI. Aborting...";;
+    @HW_CASE@) ;;
+    *) abort "Unsupported hardware '$hw' for lazy-pixel-kernel-gki. Aborting...";;
   esac;
 fi;
 
@@ -86,6 +77,26 @@ ui_print "Image SHA256 OK: $actual_sha";
 
 # Dump and unpack stock boot without unpacking ramdisk (boot v4 has kernel only)
 split_boot;
+
+# Verify existing kernel major.minor on target boot partition matches @KMAJOR@
+cur_kver="";
+if [ -f "$SPLITIMG/kernel" ]; then
+  cur_kver=$("$bb" strings "$SPLITIMG/kernel" 2>/dev/null \
+    | "$bb" grep -m1 '^Linux version ' \
+    | "$bb" sed -n 's/^Linux version \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p');
+fi;
+if [ -z "$cur_kver" ]; then
+  cur_kver=$("$bb" uname -r 2>/dev/null \
+    | "$bb" sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p');
+fi;
+cur_kmajor=$(echo "$cur_kver" | "$bb" cut -d. -f1-2);
+if [ -z "$cur_kmajor" ]; then
+  abort "Unable to detect existing kernel version on target boot partition. Aborting...";
+fi;
+if [ "$cur_kmajor" != "@KMAJOR@" ]; then
+  abort "Incompatible kernel version: target boot has '$cur_kver' ($cur_kmajor), but this package requires @KMAJOR@.x. Aborting...";
+fi;
+ui_print "Verified target boot kernel version: $cur_kver (@KMAJOR@.x OK)";
 
 # Back up stock boot image before modifying $BLOCK
 BACKUP_PATH="";

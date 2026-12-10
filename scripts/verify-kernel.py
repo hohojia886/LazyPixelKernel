@@ -49,6 +49,10 @@ BANNED_CONFIG_PATTERNS = [
 ]
 
 EXPECTED_DEVICES = [
+    "panther",
+    "cheetah",
+    "lynx",
+    "gs201",
     "husky",
     "shiba",
     "akita",
@@ -234,9 +238,18 @@ def verify_kmi(kernel_tree: str) -> None:
         )
 
 
-def verify_zip(kernel_tree: str, zip_path: str, magiskboot: str | None) -> None:
+def verify_zip(
+    kernel_tree: str,
+    zip_path: str,
+    magiskboot: str | None,
+    expected_kmajor: str | None = None,
+) -> None:
     if not os.path.isfile(zip_path):
         fail(f"Missing ZIP archive: {zip_path}")
+
+    zip_base = os.path.basename(zip_path)
+    if zip_base != zip_base.lower():
+        fail(f"ZIP filename must be lowercase: {zip_base}")
 
     sha_file = zip_path + ".sha256"
     if os.path.isfile(sha_file):
@@ -266,6 +279,10 @@ def verify_zip(kernel_tree: str, zip_path: str, magiskboot: str | None) -> None:
         for dev in EXPECTED_DEVICES:
             if dev not in ak_txt:
                 fail(f"Expected device '{dev}' missing from universal anykernel.sh")
+        if "$SPLITIMG/kernel" not in ak_txt:
+            fail("Pre-flash target boot kernel check ($SPLITIMG/kernel) missing from anykernel.sh")
+        if expected_kmajor and f'!= "{expected_kmajor}"' not in ak_txt:
+            fail(f"Expected kernel major guard '!= \"{expected_kmajor}\"' missing from anykernel.sh")
 
         with open(image_sha_path, "r", encoding="utf-8") as f:
             exp_img_sha = f.read().strip().split()[0]
@@ -308,9 +325,16 @@ def verify_zip(kernel_tree: str, zip_path: str, magiskboot: str | None) -> None:
             check_dir = os.path.join(repack_dir, "check_unpacked")
             os.makedirs(check_dir, exist_ok=True)
             subprocess.run([magiskboot, "unpack", boot_new], cwd=check_dir, check=True, capture_output=True)
-            repacked_kernel_sha = sha256_file(os.path.join(check_dir, "kernel"))
+            unpacked_kernel_path = os.path.join(check_dir, "kernel")
+            repacked_kernel_sha = sha256_file(unpacked_kernel_path)
             if repacked_kernel_sha != act_img_sha:
                 fail(f"Repacked kernel SHA256 mismatch: expected {act_img_sha}, got {repacked_kernel_sha}")
+            if expected_kmajor:
+                with open(unpacked_kernel_path, "rb") as f:
+                    kbytes = f.read()
+                banner_pat = re.compile(rb"Linux version " + re.escape(expected_kmajor.encode("ascii")) + rb"\.\d+")
+                if not banner_pat.search(kbytes):
+                    fail(f"Unpacked kernel missing 'Linux version {expected_kmajor}.*' banner for AK3 guard")
 
             print(f"OK: Host magiskboot repack verified (kernel SHA256 match, had_avbf={had_avbf})")
 
@@ -325,11 +349,19 @@ def main() -> None:
 
     tree = os.path.abspath(args.kernel_tree)
     verify_config(tree)
-    verify_release(tree, args.expected_kver)
+    rel = verify_release(tree, args.expected_kver)
     verify_vmlinux_symbols(tree)
     verify_kmi(tree)
     if args.zip:
-        verify_zip(tree, os.path.abspath(args.zip), os.path.abspath(args.magiskboot) if args.magiskboot else None)
+        ver_src = args.expected_kver or rel.split("-", 1)[0]
+        m_kmajor = re.match(r"^(\d+\.\d+)", ver_src)
+        expected_kmajor = m_kmajor.group(1) if m_kmajor else None
+        verify_zip(
+            tree,
+            os.path.abspath(args.zip),
+            os.path.abspath(args.magiskboot) if args.magiskboot else None,
+            expected_kmajor=expected_kmajor,
+        )
 
 
 if __name__ == "__main__":

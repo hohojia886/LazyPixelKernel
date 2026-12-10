@@ -1,0 +1,36 @@
+name: Build LazyPixelKernel GKI 6.1
+
+on:
+  schedule:
+    - cron: '0 0 * * 2,5'
+  workflow_dispatch:
+    inputs:
+      manifest_branch:
+        description: 'Optional AOSP manifest branch override (leave empty to track the latest 3 certified android14-6.1 branches; pass e.g. common-android14-6.1-2026-06 to pin one branch)'
+        required: false
+        default: ''
+        type: string
+      force_build:
+        description: 'Build and publish even if certified release tag already exists'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lazy-pixel-kernel-6.1
+  cancel-in-progress: false
+
+jobs:
+  gki-6-1:
+    uses: ./.github/workflows/_build-gki.yml
+    with:
+      kernel_series: android14-6.1
+      patches_dir: patches
+      window: 3
+      manifest_branch: ${{ inputs.manifest_branch || '' }}
+      force_build: ${{ inputs.force_build == true }}
+      supported_devices_note: 'Pixel 7 / 7 Pro / 7a (`gs201`, theoretical / untested on hardware), Pixel 8 / 8 Pro / 8a (`zuma`), Pixel 9 / 9 Pro / 9 Pro XL / 9 Pro Fold / 9a (`zumapro`)'
+    secrets: inherit

@@ -9,6 +9,7 @@ KERNEL_TREE=""
 KERNEL_IMAGE=""
 OUT_DIR=""
 CACHE_DIR="/tmp/pkg_cache"
+REV_ARG=""
 
 AK3_URL="https://github.com/osm0sis/AnyKernel3/archive/refs/heads/master.tar.gz"
 MAGISK_URL="https://github.com/topjohnwu/Magisk/releases/download/v31.0/Magisk-v31.0.apk"
@@ -20,20 +21,37 @@ Usage: $(basename "$0") [options]
   --image <path>        Path to built Image (default: <kernel-tree>/bazel-bin/common/kernel_aarch64/Image)
   --out-dir <dir>       Output directory (default: <kernel-tree>/out in kernel tree, else \$PWD/out)
   --cache-dir <dir>     Download cache directory (default: /tmp/pkg_cache)
+  --rev <rev>           Certified revision suffix (e.g. r22, 22, or android14-6.1-2026-06_r22)
 EOF
   exit 2
 }
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --kernel-tree) KERNEL_TREE="$2"; shift 2 ;;
-    --image)       KERNEL_IMAGE="$2"; shift 2 ;;
-    --out-dir)     OUT_DIR="$2"; shift 2 ;;
-    --cache-dir)   CACHE_DIR="$2"; shift 2 ;;
+    --kernel-tree) KERNEL_TREE="${2:-}"; [ -n "$KERNEL_TREE" ] || usage; shift 2 ;;
+    --image)       KERNEL_IMAGE="${2:-}"; [ -n "$KERNEL_IMAGE" ] || usage; shift 2 ;;
+    --out-dir)     OUT_DIR="${2:-}"; [ -n "$OUT_DIR" ] || usage; shift 2 ;;
+    --cache-dir)   CACHE_DIR="${2:-}"; [ -n "$CACHE_DIR" ] || usage; shift 2 ;;
+    --rev)         REV_ARG="${2:-}"; [ -n "$REV_ARG" ] || usage; shift 2 ;;
     -h|--help)     usage ;;
     *) echo "ERROR: Unknown argument: $1" >&2; usage ;;
   esac
 done
+
+REV=""
+REV_SUFFIX=""
+if [ -n "$REV_ARG" ]; then
+  rev_lc="${REV_ARG,,}"
+  if [[ "$rev_lc" =~ ^([0-9]+)$ ]]; then
+    REV="r${BASH_REMATCH[1]}"
+  elif [[ "$rev_lc" =~ _?(r[0-9]+)$ ]]; then
+    REV="${BASH_REMATCH[1]}"
+  else
+    echo "ERROR: Invalid --rev value '$REV_ARG' (expected e.g. r22, 22, or *_r22)" >&2
+    exit 2
+  fi
+  REV_SUFFIX="-${REV}"
+fi
 
 IN_KERNEL_TREE=0
 if [ -z "$KERNEL_TREE" ]; then
@@ -85,8 +103,22 @@ read_kver() {
 }
 
 KVER="$(read_kver)"
-OUT_ZIP="$OUT_DIR/LazyPixelKernel-GKI-${KVER}.zip"
-echo "Packaging universal LazyPixelKernel-GKI-${KVER}.zip"
+KMAJOR="${KVER%.*}"
+
+case "$KMAJOR" in
+  6.1)
+    DEVICES="panther cheetah lynx gs201 husky shiba akita zuma komodo caiman tokay comet tegu zumapro"
+    SUPPORTED_LABEL="Pixel 7 (gs201), Pixel 8 (zuma), and Pixel 9 (zumapro) series"
+    ;;
+  *)
+    echo "ERROR: Unsupported kernel major.minor version '$KMAJOR' (from $KVER)" >&2
+    exit 1
+    ;;
+esac
+
+ZIP_BASENAME="lazy-pixel-kernel-gki-${KVER}${REV_SUFFIX}.zip"
+OUT_ZIP="$OUT_DIR/$ZIP_BASENAME"
+echo "Packaging universal $ZIP_BASENAME ($SUPPORTED_LABEL)"
 
 mkdir -p "$CACHE_DIR" "$OUT_DIR"
 
@@ -139,16 +171,38 @@ done
 cp -f "$KERNEL_IMAGE" "$STAGE/ak3/Image"
 (cd "$STAGE/ak3" && sha256sum Image > Image.sha256)
 
-python3 - "$ANYKERNEL_IN" "$STAGE/ak3/anykernel.sh" "$KVER" <<'PY'
+python3 - "$ANYKERNEL_IN" "$STAGE/ak3/anykernel.sh" "$KVER" "$KMAJOR" "$REV_SUFFIX" "$DEVICES" "$SUPPORTED_LABEL" <<'PY'
+import re
 import sys
-tmpl_path, out_path, kver = sys.argv[1:4]
+
+tmpl_path, out_path, kver, kmajor, rev_suffix, devices_str, supported_label = sys.argv[1:8]
+devices = devices_str.split()
+if not devices:
+    raise SystemExit("ERROR: Empty device list")
+
+device_props = "\n".join(f"device.name{i}={dev}" for i, dev in enumerate(devices, start=1))
+hw_case = "|".join(devices)
+
 with open(tmpl_path, "r", encoding="utf-8") as f:
     txt = f.read()
-if "@KVER@" not in txt:
-    raise SystemExit(f"ERROR: Missing placeholder @KVER@ in {tmpl_path}")
-txt = txt.replace("@KVER@", kver)
-if "@KVER@" in txt:
-    raise SystemExit(f"ERROR: Unreplaced placeholder @KVER@ in {out_path}")
+
+replacements = {
+    "@KVER@": kver,
+    "@KMAJOR@": kmajor,
+    "@REV_SUFFIX@": rev_suffix,
+    "@DEVICE_PROPERTIES@": device_props,
+    "@HW_CASE@": hw_case,
+    "@SUPPORTED_LABEL@": supported_label,
+}
+for token, val in replacements.items():
+    if token not in txt:
+        raise SystemExit(f"ERROR: Missing placeholder {token} in {tmpl_path}")
+    txt = txt.replace(token, val)
+
+leftover = re.findall(r"@[A-Z0-9_]+@", txt)
+if leftover:
+    raise SystemExit(f"ERROR: Unreplaced placeholder(s) {leftover} in {out_path}")
+
 with open(out_path, "w", encoding="utf-8") as f:
     f.write(txt)
 PY

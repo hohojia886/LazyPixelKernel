@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LazyPixelKernel <noreply@localhost>
 Date: Tue, 8 Dec 2026 21:01:24 +0000
-Subject: [PATCH 2/4] net: sched: auto-attach CAKE qdisc on hotspot ap_br_wlan2
+Subject: [PATCH 2/4] net: sched: auto-attach CAKE qdisc on hotspot ap_br_*
 
 Change-Id: Ifa8ce049e5c3166cf43212f219b009f100a447fb
 ---
@@ -36,7 +36,7 @@ index c6c03f758..9011b9fcc 100644
  	q->flow_mode  = CAKE_FLOW_TRIPLE;
 +#if IS_ENABLED(CONFIG_NF_CONNTRACK)
 +	if (!opt && qdisc_dev(sch) &&
-+	    strcmp(qdisc_dev(sch)->name, "ap_br_wlan2") == 0)
++	    strncmp(qdisc_dev(sch)->name, "ap_br_", 6) == 0)
 +		q->flow_mode |= CAKE_FLOW_NAT_FLAG;
 +#endif
  
@@ -69,7 +69,7 @@ index a727e62ea..8051cea25 100644
  	const struct Qdisc_ops *ops = default_qdisc_ops;
  
 +#if IS_BUILTIN(CONFIG_NET_SCH_CAKE)
-+	if (!_fallback && strcmp(dev->name, "ap_br_wlan2") == 0)
++	if (!_fallback && strncmp(dev->name, "ap_br_", 6) == 0)
 +		ops = &cake_qdisc_ops;
 +	else
 +#endif
