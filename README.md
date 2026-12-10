@@ -2,6 +2,10 @@
 
 Pure GKI (`android14-6.1`) custom kernel patches, universal AnyKernel3 packaging (`lazy-pixel-kernel-gki-<KVER>-r<N>.zip`), and GitHub Actions automated build pipeline for Google Pixel 7, Pixel 8, and Pixel 9 series devices running Android 17 or later.
 
+> [!WARNING]
+> **Match your device's current stock kernel version — do not blindly flash the newest version.**
+> Google's stock Pixel firmware typically lags behind the latest AOSP GKI branches (for example, stock builds may still ship `6.1.172` while AOSP has already published `6.1.176` or `6.1.182`). Before downloading, check your current kernel version (`Settings` -> `About phone` -> `Android version` -> `Kernel version`, or `cat /proc/version`) and select the release that matches your stock `6.1.x` version.
+
 ## Features & Architecture
 
 - **Pure GKI `boot`-only Mode**: Repacks only the kernel `Image` into `boot` via AnyKernel3, leaving `init_boot` (KernelSU LKM), `vendor_boot` (OrangeFox / TWRP), `vendor_kernel_boot`, `vendor_dlkm`, `system_dlkm`, and `dtbo` untouched.
