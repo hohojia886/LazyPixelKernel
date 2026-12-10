@@ -1,5 +1,7 @@
 # LazyPixelKernel
 
+English | [繁體中文](README_ZHT.md)
+
 Pure GKI (`android14-6.1`) custom kernel patches, universal AnyKernel3 packaging (`lazy-pixel-kernel-gki-<KVER>-r<N>.zip`), and GitHub Actions automated build pipeline for Google Pixel 7, Pixel 8, and Pixel 9 series devices running Android 17 or later.
 
 > [!WARNING]

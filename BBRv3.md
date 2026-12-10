@@ -1,5 +1,7 @@
 # Implementing KMI-Safe TCP BBRv3 on Pure GKI (`android14-6.1`)
 
+English | [繁體中文](BBRv3_ZHT.md)
+
 An architectural and implementation guide to running upstream Google TCP BBRv3 cleanly inside a **Pure GKI `boot`-only** Android 14 Linux 6.1 kernel—preserving **zero KMI ABI CRC drift** across stock Google and vendor modules (`system_dlkm`, `vendor_dlkm`, `vendor_boot`, `init_boot`) while preventing pointer-aliasing and double-free bugs on `icsk_ca_priv`.
 
 ---
