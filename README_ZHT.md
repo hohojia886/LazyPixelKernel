@@ -81,7 +81,7 @@
 - **3 層滑動窗口並鎖定已認證 Tag**：[`scripts/check-upstream.sh`](scripts/check-upstream.sh) 預設追蹤 **最新 3 個已通過 Google 認證** 的 `common-android14-6.1-YYYY-MM` 分支（目前為 `2026-06` / `6.1.172`、`2026-09` / `6.1.176` 與 `2026-12` / `6.1.182`），會自動略過尚未打上 `_r1` 認證 tag 的新切月分支。每個分支皆嚴格鎖定其最新認證的 `android14-6.1-YYYY-MM_r<N>` tag（僅窗口內最新月份分支設為 `--latest`，較舊季度分支設為 `--latest=false`），並以 `v<KVER>-<YYYY-MM>-r<N>` 發佈 Release 搭配小寫壓縮檔 `lazy-pixel-kernel-gki-<KVER>-r<N>.zip`。
 - **共用與分離式 Workflow 架構**：
   - [`.github/workflows/_build-gki.yml`](.github/workflows/_build-gki.yml)：以 `workflow_call` 封裝的共用建置流程，負責解析上游認證版次、比對既有 Release 過濾待建置目標、Kleaf 編譯（`--config=stamp --config=fast --lto=thin`）、AnyKernel3 打包、透過 [`scripts/verify-kernel.py`](scripts/verify-kernel.py) 執行驗證，以及發佈 GitHub Release。此架構便於未來直接為其他核心系列新增獨立排程而無需重複編寫建置邏輯。
-  - [`.github/workflows/build-6.1.yml`](.github/workflows/build-6.1.yml)：每週**二與五 `00:00 UTC`** 自動執行 `android14-6.1`（`window: 3`），僅針對最新認證 `_r<N>` tag 尚未發佈 Release 的分支啟動 runner。
+  - [`.github/workflows/build-6.1.yml`](.github/workflows/build-6.1.yml)：每週**二 `03:23 UTC` 與週五 `05:20 UTC`** 自動執行 `android14-6.1`（`window: 3`），僅針對最新認證 `_r<N>` tag 尚未發佈 Release 的分支啟動 runner。
 - **手動建置與分支指定**：
   - 於 GitHub Actions 頁面開啟 **Build LazyPixelKernel GKI 6.1** -> **Run workflow** 即可隨時手動觸發（可選填 `manifest_branch`，例如指定 `common-android14-6.1-2026-06`，或勾選 `force_build` 強制重編）。
   - 於本機查詢：執行 `./scripts/check-upstream.sh --window 3 --json` 可列出 3 層認證窗口目標，或透過 `./scripts/check-upstream.sh --branch <manifest-branch>` 查詢單一指定 AOSP 分支。
