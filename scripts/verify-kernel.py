@@ -33,6 +33,7 @@ REQUIRED_CONFIG_LINES = [
     "CONFIG_NETFILTER_XT_MATCH_HL=y",
     "CONFIG_NTFS3_FS=y",
     "CONFIG_NTFS3_LZX_XPRESS=y",
+    "CONFIG_CIFS=y",
     "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y",
     "CONFIG_KFENCE_DEFERRABLE=y",
     "CONFIG_KPROBES=y",
@@ -136,6 +137,8 @@ REQUIRED_FEATURE_SYMBOLS = [
     "cake_qdisc_ops",
     "bbr3_release",
     "ntfs_fs_type",
+    "cifs_fs_type",
+    "smb3_fs_type",
 ]
 
 

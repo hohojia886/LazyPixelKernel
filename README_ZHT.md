@@ -15,8 +15,9 @@
 - **完整原廠 KMI 相容性**：保留 `MODVERSIONS` 並透過 `#ifndef __GENKSYMS__` 與 `ANDROID_KABI_USE` 防護機制，對 Google GKI（`abi_gki_aarch64.stg`）與 Pixel（`abi_gki_aarch64_pixel`）兩份 ABI 符號清單維持零 CRC 漂移；同時停用受保護匯出符號強制檢查，使原廠已簽章的 `system_dlkm` / `vendor_dlkm` 模組皆可正常載入。
 - **具 `bbr3_sock_priv` 生命週期防護的 KMI 安全 TCP BBRv3（預設 `bbr3`）**：啟用 `CONFIG_TCP_CONG_BBR3=y` 與 `CONFIG_DEFAULT_BBR3=y`（`net.ipv4.tcp_congestion_control` 預設為 `bbr3`），並同時內建 `bbr`（BBRv1）、`westwood`（TCP Westwood+）、`cubic` 與 `reno`，可於執行時期透過 `sysctl` 切換。利用帶有擁有者與魔數標記的 `struct bbr3_sock_priv` 標頭在 104 位元組的 `icsk_ca_priv` 空間內管理 `struct bbr3` 狀態，防止被動連線呼叫 `sk_clone_lock()` 複製子 socket 時發生指標別名或雙重釋放錯誤。完整技術架構、KMI 繞過原理與移植指南請參閱 [`BBRv3_ZHT.md`](BBRv3_ZHT.md)。
 - **預設 `fq` 佇列規則（Qdisc）**：啟用 `CONFIG_NET_SCH_DEFAULT=y` 與 `CONFIG_DEFAULT_FQ=y`（`net.core.default_qdisc = fq`），為 BBRv3 提供精準封包步調（pacing）。
-- **內建 CAKE 佇列規則（熱點 `ap_br_*` 自動掛載）**：啟用 `CONFIG_NET_SCH_CAKE=y`，當開啟 Wi-Fi 無線基地台建立任何 `ap_br_*` 橋接介面（例如 `ap_br_wlan2`）時自動掛載 `cake`（`diffserv3`、`triple-isolate`，並透過 `CONFIG_NF_CONNTRACK` 啟用 `nat`），關閉熱點時自動卸載釋放；其他網路介面皆維持 `fq`。由於 `ap_br_*` 預設為不限速（`unlimited`）模式，你也可視需要在 root shell 中執行 `tc qdisc change dev ap_br_wlan2 root cake bandwidth <rate>` 手動限制熱點頻寬。
+- **內建 CAKE 佇列規則（Wi-Fi 熱點與 USB 網路共享自動掛載）**：啟用 `CONFIG_NET_SCH_CAKE=y`，當開啟 Wi-Fi 無線基地台建立 `ap_br_*` 橋接介面（例如 `ap_br_wlan2`）或開啟 USB 網路共享建立 `ncm[0-9]*`／`rndis[0-9]*` 介面時自動掛載 `cake`（`diffserv3`、`triple-isolate`，並透過 `CONFIG_NF_CONNTRACK` 啟用 `nat`），關閉共享時自動卸載釋放；其他網路介面皆維持 `fq`。由於自動掛載介面預設為不限速（`unlimited`）模式，你也可視需要在 root shell 中執行 `tc qdisc change dev <iface> root cake bandwidth <rate>` 手動限制頻寬。
 - **原生 NTFS3 讀寫支援**：啟用 `CONFIG_NTFS3_FS=y` 與 `CONFIG_NTFS3_LZX_XPRESS=y`，原生支援掛載 NTFS 檔案系統讀寫及 LZX/XPRESS 解壓縮。
+- **原生 SMB2/SMB3（CIFS）網路檔案系統支援**：啟用 `CONFIG_CIFS=y`，支援直接於核心層將 SMB2/SMB3/CIFS 網路共用資料夾（如 NAS 或 Windows 共用目錄）掛載至本機檔案系統。
 - **`iptables` / `ip6tables` TTL 與 HL 修改支援**：啟用 `CONFIG_IP_NF_TARGET_TTL`、`CONFIG_IP6_NF_MATCH_HL`、`CONFIG_IP6_NF_TARGET_HL`、`CONFIG_NETFILTER_XT_TARGET_HL` 與 `CONFIG_NETFILTER_XT_MATCH_HL`。
 - **省電與網路執行期預設最佳化**：啟用可延遲式 KFENCE 取樣（`CONFIG_KFENCE_DEFERRABLE=y` -> `kfence.deferrable = Y`）、省電型工作佇列（`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y` -> `workqueue.power_efficient = Y`）、用戶端主動發起 TCP ECN 協商（`net.ipv4.tcp_ecn = 1` 且保留 `tcp_ecn_fallback = 1`）、`net.ipv4.tcp_slow_start_after_idle = 0`，以及 `vm.stat_interval = 5`（每 5 秒更新一次）。
 
@@ -37,7 +38,7 @@
 | Qdisc | 狀態 | 核心組態 | 說明 |
 |---|---|---|---|
 | `fq` | **全域預設** | `CONFIG_NET_SCH_FQ=y`, `CONFIG_NET_SCH_DEFAULT=y`, `CONFIG_DEFAULT_FQ=y` | 搭配 BBRv3 / BBR 使用的 Fair Queue 步調排程器 |
-| `cake` | **`ap_br_*` 自動掛載** | `CONFIG_NET_SCH_CAKE=y` | 自動掛載於 Wi-Fi 熱點橋接介面（`ap_br_*`、`diffserv3`、`triple-isolate`、`nat`） |
+| `cake` | **`ap_br_*`、`ncm[0-9]*`、`rndis[0-9]*` 自動掛載** | `CONFIG_NET_SCH_CAKE=y` | 自動掛載於 Wi-Fi 熱點（`ap_br_*`）與 USB 網路共享（`ncm[0-9]*`、`rndis[0-9]*`）介面（`diffserv3`、`triple-isolate`、`nat`） |
 | `fq_codel` | 內建 | `CONFIG_NET_SCH_FQ_CODEL=y` | Fair Queuing Controlled Delay（GKI `gki_defconfig` 原生） |
 | `codel` | 內建 | `CONFIG_NET_SCH_CODEL=y` | Controlled Delay AQM（GKI `gki_defconfig` 原生） |
 | `htb` | 內建 | `CONFIG_NET_SCH_HTB=y` | 階層式令牌桶流量整形器 |
@@ -52,6 +53,7 @@
 
 - **`iptables` / `ip6tables` TTL 與 HL 修改**：`CONFIG_IP_NF_TARGET_TTL=y`、`CONFIG_IP6_NF_MATCH_HL=y`、`CONFIG_IP6_NF_TARGET_HL=y`、`CONFIG_NETFILTER_XT_TARGET_HL=y`、`CONFIG_NETFILTER_XT_MATCH_HL=y`
 - **原生 NTFS3 讀寫支援**：`CONFIG_NTFS3_FS=y`、`CONFIG_NTFS3_LZX_XPRESS=y`
+- **原生 SMB2/SMB3（CIFS）網路檔案系統用戶端**：`CONFIG_CIFS=y`
 
 ### 省電與執行期預設參數
 
@@ -122,9 +124,9 @@ cat /sys/module/workqueue/parameters/power_efficient        # Y
 cat /proc/sys/net/ipv4/tcp_ecn                              # 1
 cat /proc/sys/net/ipv4/tcp_slow_start_after_idle            # 0
 cat /proc/sys/vm/stat_interval                              # 5
-grep ntfs3 /proc/filesystems
-# 請先開啟 Wi-Fi 無線基地台，再確認 ap_br_* 上已自動掛載 CAKE：
-tc qdisc | grep -A2 'ap_br_'
+grep -E 'ntfs3|cifs|smb3' /proc/filesystems
+# 請先開啟 Wi-Fi 無線基地台或 USB 網路共享，再確認已自動掛載 CAKE：
+tc qdisc | grep -E -A2 'ap_br_|ncm[0-9]|rndis[0-9]'
 ```
 
 3. 選用：如有需要，可隨時於執行期切換 TCP 壅塞控制演算法（例如切換至 `bbr`、`westwood` 或 `cubic`）：
@@ -142,5 +144,5 @@ su -c 'sysctl -w net.ipv4.tcp_congestion_control=bbr'       # 或 westwood / cub
 - **`iliyian/k80-zorn-bbr`** — 提出 `bbr_sock_priv`（`state`、`owner`、`magic`）單一 socket 生命週期驗證設計，防範被動連線 `sk_clone_lock()` 造成的狀態別名與雙重釋放問題（[github.com/iliyian/k80-zorn-bbr](https://github.com/iliyian/k80-zorn-bbr)）。
 - **AnyKernel3** — 由 osm0sis 開發的純 `boot` 可刷入 ZIP 打包安裝框架（[github.com/osm0sis/AnyKernel3](https://github.com/osm0sis/AnyKernel3)）。
 - **Magisk** — 隨包附帶之靜態編譯 `aarch64` 版 `magiskboot` 與 `busybox` 執行檔，用於裝置端 `boot` 映像檔解包／重打包並保留 AVB 2.0 頁尾簽章結構（[github.com/topjohnwu/Magisk](https://github.com/topjohnwu/Magisk)）。
-- **Linux 核心上游貢獻者** — CAKE 佇列排程器（`net/sched/sch_cake.c`，Jonathan Morton、Toke Høiland-Jørgensen 與 Bufferbloat 專案）以及 Paragon NTFS3 檔案系統驅動程式（`fs/ntfs3`，Konstantin Komarov）。
+- **Linux 核心上游貢獻者** — CAKE 佇列排程器（`net/sched/sch_cake.c`，Jonathan Morton、Toke Høiland-Jørgensen 與 Bufferbloat 專案）、Paragon NTFS3 檔案系統驅動程式（`fs/ntfs3`，Konstantin Komarov），以及 Linux SMB3/CIFS 用戶端（`fs/smb/client`，Steve French 與其貢獻者）。
 - **Google Antigravity** — 協助核心修補開發、KMI 驗證工具鏈、CI 自動化與技術文件撰寫之 AI 程式開發助理。

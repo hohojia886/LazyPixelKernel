@@ -2,16 +2,16 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LazyPixelKernel <noreply@localhost>
 Date: Tue, 8 Dec 2026 21:02:31 +0000
 Subject: [PATCH] arm64: gki_defconfig: enable TTL/HL, BBRv3 (default), BBR,
- Westwood, CAKE, NTFS3, default fq, power-efficient workqueues, and deferrable
- KFENCE
+ Westwood, CAKE, NTFS3, CIFS, default fq, power-efficient workqueues, and
+ deferrable KFENCE
 
 Change-Id: I019c4cf256bb2355856b8e33622833bcb9e56127
 ---
- arch/arm64/configs/gki_defconfig | 17 +++++++++++++++++
- 1 file changed, 17 insertions(+)
+ arch/arm64/configs/gki_defconfig | 21 ++++++++++++++++++---
+ 1 file changed, 18 insertions(+), 3 deletions(-)
 
 diff --git a/arch/arm64/configs/gki_defconfig b/arch/arm64/configs/gki_defconfig
-index 0d6a1619a..db781e0dc 100644
+index 0d6a1619a..fcf658d53 100644
 --- a/arch/arm64/configs/gki_defconfig
 +++ b/arch/arm64/configs/gki_defconfig
 @@ -76,6 +76,7 @@ CONFIG_PM_WAKELOCKS_LIMIT=0
@@ -74,7 +74,26 @@ index 0d6a1619a..db781e0dc 100644
  CONFIG_TMPFS=y
  # CONFIG_EFIVAR_FS is not set
  CONFIG_PSTORE=y
-@@ -764,6 +780,7 @@ CONFIG_KASAN_HW_TAGS=y
+@@ -659,6 +675,7 @@ CONFIG_EROFS_FS=y
+ CONFIG_EROFS_FS_ZIP_LZMA=y
+ CONFIG_EROFS_FS_PCPU_KTHREAD=y
+ CONFIG_EROFS_FS_PCPU_KTHREAD_HIPRI=y
++CONFIG_CIFS=y
+ CONFIG_NLS_CODEPAGE_437=y
+ CONFIG_NLS_CODEPAGE_737=y
+ CONFIG_NLS_CODEPAGE_775=y
+@@ -723,10 +740,7 @@ CONFIG_CRYPTO_DES=y
+ CONFIG_CRYPTO_ADIANTUM=y
+ CONFIG_CRYPTO_HCTR2=y
+ CONFIG_CRYPTO_CHACHA20POLY1305=y
+-CONFIG_CRYPTO_CCM=y
+ CONFIG_CRYPTO_BLAKE2B=y
+-CONFIG_CRYPTO_CMAC=y
+-CONFIG_CRYPTO_MD5=y
+ CONFIG_CRYPTO_XCBC=y
+ CONFIG_CRYPTO_LZ4=y
+ CONFIG_CRYPTO_ZSTD=y
+@@ -764,6 +778,7 @@ CONFIG_KASAN_HW_TAGS=y
  CONFIG_KFENCE=y
  CONFIG_KFENCE_SAMPLE_INTERVAL=500
  CONFIG_KFENCE_NUM_OBJECTS=63

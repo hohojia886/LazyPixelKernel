@@ -264,8 +264,9 @@ jobs:
               f"  - Pre-flash kernel major.minor safety check (requires target `boot` to run `{os.environ['KMAJOR']}.x`)",
               "  - KMI-safe TCP BBRv3 with `bbr3_sock_priv` lifecycle safety (`bbr3` default; `bbr`, `westwood`, `cubic`, `reno` also built in)",
               "  - Default qdisc `fq` (`CONFIG_NET_SCH_DEFAULT=y`, `CONFIG_DEFAULT_FQ=y`)",
-              "  - Built-in CAKE qdisc auto-attached on hotspot bridge `ap_br_*` (`diffserv3`, `triple-isolate`, `nat`)",
+              "  - Built-in CAKE qdisc auto-attached on Wi-Fi Hotspot (`ap_br_*`) and USB Tethering (`ncm[0-9]*`, `rndis[0-9]*`) (`diffserv3`, `triple-isolate`, `nat`)",
               "  - Native NTFS3 read/write filesystem support with LZX/XPRESS decompression",
+              "  - Native SMB2/SMB3 (CIFS) network filesystem client (`CONFIG_CIFS=y`)",
               "  - `iptables`/`ip6tables` mangle TTL & HL targets/matches",
               "  - Power & network defaults: deferrable KFENCE (`CONFIG_KFENCE_DEFERRABLE=y`), power-efficient workqueues (`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`), client TCP ECN (`net.ipv4.tcp_ecn = 1`, fallback intact), `net.ipv4.tcp_slow_start_after_idle = 0`, and `vm.stat_interval = 5`",
               "  - Disabled protected exports enforcement (0 KMI CRC mismatches)",
@@ -283,8 +284,8 @@ jobs:
               "cat /proc/sys/net/ipv4/tcp_ecn",
               "cat /proc/sys/net/ipv4/tcp_slow_start_after_idle",
               "cat /proc/sys/vm/stat_interval",
-              "tc qdisc | grep -A2 'ap_br_'   # run after enabling Wi-Fi Hotspot",
-              "grep ntfs3 /proc/filesystems",
+              "tc qdisc | grep -E -A2 'ap_br_|ncm[0-9]|rndis[0-9]'   # run after enabling Wi-Fi Hotspot or USB Tethering",
+              "grep -E 'ntfs3|cifs|smb3' /proc/filesystems",
               "```",
           ]
           with open("/tmp/release-notes.md", "w", encoding="utf-8") as f:
