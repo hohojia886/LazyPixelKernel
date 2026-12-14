@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LazyPixelKernel <noreply@localhost>
+Date: Tue, 8 Dec 2026 16:59:27 +0000
+Subject: [PATCH 4/4] gki: disable protected exports enforcement
+
+Change-Id: Icfd79b318af450205d83d7c68169381ae7b013c6
+---
+ BUILD.bazel                        | 1 -
+ kernel/module/Makefile             | 8 ++------
+ scripts/gen_gki_modules_headers.sh | 4 ++--
+ 3 files changed, 4 insertions(+), 9 deletions(-)
+
+diff --git a/BUILD.bazel b/BUILD.bazel
+index 9240837a9..d136e4f1a 100644
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -146,7 +146,6 @@ define_common_kernels(target_configs = {
+         "rewrite_absolute_paths_in_config": True,
+         "kmi_symbol_list_add_only": True,
+         "additional_kmi_symbol_lists": [":aarch64_additional_kmi_symbol_lists"],
+-        "protected_exports_list": "android/abi_gki_protected_exports_aarch64",
+         "protected_modules_list": "android/gki_aarch64_protected_modules",
+         "make_goals": _GKI_AARCH64_MAKE_GOALS,
+     },
+diff --git a/kernel/module/Makefile b/kernel/module/Makefile
+index ec41a00e0..2f9d88596 100644
+--- a/kernel/module/Makefile
++++ b/kernel/module/Makefile
+@@ -40,13 +40,9 @@ include/generated/gki_module_unprotected.h: $(ALL_KMI_SYMBOLS) \
+ $(ALL_KMI_SYMBOLS): $(if $(filter arm64,$(ARCH)),$(wildcard $(srctree)/android/abi_gki_aarch64_*),)
+ 	$(if $(strip $^),cat $^ > $(ALL_KMI_SYMBOLS), echo "" > $(ALL_KMI_SYMBOLS))
+ 
+-# ABI protected exports list file specific to ARCH if exists else empty
++# ABI protected exports list disabled for custom Pure GKI boot-only repack
++# so stock Google-signed system_dlkm modules can export symbols without -EACCES
+ ABI_PROTECTED_EXPORTS_FILE :=
+-ifeq ($(ARCH),arm64)
+-	ABI_PROTECTED_EXPORTS_FILE := $(wildcard $(srctree)/android/abi_gki_protected_exports_aarch64)
+-else
+-	ABI_PROTECTED_EXPORTS_FILE := $(wildcard $(srctree)/android/abi_gki_protected_exports_$(ARCH))
+-endif
+ 
+ include/generated/gki_module_protected_exports.h: $(ABI_PROTECTED_EXPORTS_FILE) \
+ 				$(srctree)/scripts/gen_gki_modules_headers.sh
+diff --git a/scripts/gen_gki_modules_headers.sh b/scripts/gen_gki_modules_headers.sh
+index ca435f49b..44c838a22 100755
+--- a/scripts/gen_gki_modules_headers.sh
++++ b/scripts/gen_gki_modules_headers.sh
+@@ -111,8 +111,8 @@ else
+ 	GKI_EXPORTED_SYMBOLS="include/config/abi_gki_protected_exports"
+ 
+ 	if [ -z "${SYMBOL_LIST}" ]; then
+-		# Create empty list if ARCH doesn't have protected exports
+-		touch "${GKI_EXPORTED_SYMBOLS}"
++		# Truncate list to empty if ARCH doesn't have protected exports
++		: > "${GKI_EXPORTED_SYMBOLS}"
+ 	else
+ 		# Make a temp copy to avoid changing source during pre-processing
+ 		cp -f "${SYMBOL_LIST}" "${GKI_EXPORTED_SYMBOLS}"
