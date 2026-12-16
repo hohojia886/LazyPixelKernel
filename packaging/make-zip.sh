@@ -11,8 +11,13 @@ OUT_DIR=""
 CACHE_DIR="/tmp/pkg_cache"
 REV_ARG=""
 
-AK3_URL="https://github.com/osm0sis/AnyKernel3/archive/refs/heads/master.tar.gz"
-MAGISK_URL="https://github.com/topjohnwu/Magisk/releases/download/v31.0/Magisk-v31.0.apk"
+AK3_COMMIT="41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"
+AK3_URL="https://github.com/osm0sis/AnyKernel3/archive/${AK3_COMMIT}.tar.gz"
+AK3_SHA256="792b37fec7d1221570a4f1deb777a2d2cb8261596b1465a70bd7abfb30e268a2"
+
+MAGISK_VERSION="v31.0"
+MAGISK_URL="https://github.com/topjohnwu/Magisk/releases/download/${MAGISK_VERSION}/Magisk-${MAGISK_VERSION}.apk"
+MAGISK_SHA256="2c8a488b9a5293e578e95ae4f07e3c57aba4feec4a52ca4dd852a2692d6dd4e8"
 
 usage() {
   cat >&2 <<EOF
@@ -74,8 +79,8 @@ if [ -z "$OUT_DIR" ]; then
   fi
 fi
 
-AK3_TAR="$CACHE_DIR/ak3.tar.gz"
-MAGISK_APK="$CACHE_DIR/Magisk-v31.0.apk"
+AK3_TAR="$CACHE_DIR/ak3-${AK3_COMMIT:0:12}.tar.gz"
+MAGISK_APK="$CACHE_DIR/Magisk-${MAGISK_VERSION}.apk"
 
 if [ ! -f "$KERNEL_IMAGE" ]; then
   echo "ERROR: Built kernel Image not found at $KERNEL_IMAGE" >&2
@@ -102,6 +107,24 @@ read_kver() {
   echo "${ver}.${patch}.${sub}"
 }
 
+verify_sha256() {
+  local file="$1"
+  local expected="$2"
+  local label="$3"
+  local actual
+  if [ ! -s "$file" ]; then
+    echo "ERROR: Missing or empty $label at $file" >&2
+    exit 1
+  fi
+  actual="$(sha256sum "$file" | awk '{print $1}')"
+  if [ "$actual" != "$expected" ]; then
+    echo "ERROR: SHA256 mismatch for $label ($file): expected $expected, got $actual" >&2
+    rm -f "$file"
+    exit 1
+  fi
+  echo "Verified $label SHA256: $actual"
+}
+
 KVER="$(read_kver)"
 KMAJOR="${KVER%.*}"
 
@@ -123,14 +146,18 @@ echo "Packaging universal $ZIP_BASENAME ($SUPPORTED_LABEL)"
 mkdir -p "$CACHE_DIR" "$OUT_DIR"
 
 if [ ! -s "$AK3_TAR" ]; then
-  echo "Downloading AnyKernel3 archive..."
-  curl -fsSL "$AK3_URL" -o "$AK3_TAR"
+  echo "Downloading AnyKernel3 (${AK3_COMMIT:0:12})..."
+  curl -fsSL "$AK3_URL" -o "${AK3_TAR}.tmp"
+  mv -f "${AK3_TAR}.tmp" "$AK3_TAR"
 fi
+verify_sha256 "$AK3_TAR" "$AK3_SHA256" "AnyKernel3 (${AK3_COMMIT:0:12})"
 
 if [ ! -s "$MAGISK_APK" ]; then
-  echo "Downloading Magisk v31.0 APK..."
-  curl -fsSL "$MAGISK_URL" -o "$MAGISK_APK"
+  echo "Downloading Magisk ${MAGISK_VERSION} APK..."
+  curl -fsSL "$MAGISK_URL" -o "${MAGISK_APK}.tmp"
+  mv -f "${MAGISK_APK}.tmp" "$MAGISK_APK"
 fi
+verify_sha256 "$MAGISK_APK" "$MAGISK_SHA256" "Magisk ${MAGISK_VERSION} APK"
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT

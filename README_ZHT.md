@@ -1,6 +1,6 @@
 # LazyPixelKernel
 
-[English](README.md) | 繁體中文
+[English](README.md) | 繁體中文 | [變更紀錄](CHANGELOG.md)
 
 針對 Google Pixel 7、Pixel 8 與 Pixel 9 系列裝置（需執行 Android 17 或更新版本）所打造的 Pure GKI（`android14-6.1`）自訂核心修補檔、通用 AnyKernel3 刷機包（`lazy-pixel-kernel-gki-<KVER>-r<N>.zip`）以及 GitHub Actions 自動化建置流程。
 
@@ -11,7 +11,7 @@
 ## 功能特色與架構
 
 - **Pure GKI 純 `boot` 分區模式**：透過 AnyKernel3 僅將核心 `Image` 重新打包進 `boot` 分區，完全保留原廠的 `init_boot`（KernelSU LKM）、`vendor_boot`（OrangeFox / TWRP）、`vendor_kernel_boot`、`vendor_dlkm`、`system_dlkm` 與 `dtbo`。
-- **刷機前核心版本安全防呆檢查**：在修改 `boot` 分區之前，AnyKernel3 會先解開目標 `boot` 映像檔並檢查其核心主次版號是否為 `6.1.x`（若偵測到不符的核心分支將直接中止刷寫）。
+- **刷機前核心版本安全防呆檢查**：在修改 `boot` 分區之前，AnyKernel3 會先解開目標 `boot` 映像檔並檢查其核心主次版號是否為 `6.1.x`（若偵測到不符的核心分支將直接中止刷寫），若目標 `6.1.x` 子版本與刷機包版本不同則會顯示警告提示。
 - **完整原廠 KMI 相容性**：保留 `MODVERSIONS` 並透過 `#ifndef __GENKSYMS__` 與 `ANDROID_KABI_USE` 防護機制，對 Google GKI（`abi_gki_aarch64.stg`）與 Pixel（`abi_gki_aarch64_pixel`）兩份 ABI 符號清單維持零 CRC 漂移；同時停用受保護匯出符號強制檢查，使原廠已簽章的 `system_dlkm` / `vendor_dlkm` 模組皆可正常載入。
 - **具 `bbr3_sock_priv` 生命週期防護的 KMI 安全 TCP BBRv3（預設 `bbr3`）**：啟用 `CONFIG_TCP_CONG_BBR3=y` 與 `CONFIG_DEFAULT_BBR3=y`（`net.ipv4.tcp_congestion_control` 預設為 `bbr3`），並同時內建 `bbr`（BBRv1）、`westwood`（TCP Westwood+）、`cubic` 與 `reno`，可於執行時期透過 `sysctl` 切換。利用帶有擁有者與魔數標記的 `struct bbr3_sock_priv` 標頭在 104 位元組的 `icsk_ca_priv` 空間內管理 `struct bbr3` 狀態，防止被動連線呼叫 `sk_clone_lock()` 複製子 socket 時發生指標別名或雙重釋放錯誤。完整技術架構、KMI 繞過原理與移植指南請參閱 [`BBRv3_ZHT.md`](BBRv3_ZHT.md)。
 - **預設 `fq` 佇列規則（Qdisc）**：啟用 `CONFIG_NET_SCH_DEFAULT=y` 與 `CONFIG_DEFAULT_FQ=y`（`net.core.default_qdisc = fq`），為 BBRv3 提供精準封包步調（pacing）。

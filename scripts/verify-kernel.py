@@ -5,8 +5,10 @@ import argparse
 import glob
 import hashlib
 import os
+import posixpath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -34,6 +36,9 @@ REQUIRED_CONFIG_LINES = [
     "CONFIG_NTFS3_FS=y",
     "CONFIG_NTFS3_LZX_XPRESS=y",
     "CONFIG_CIFS=y",
+    "CONFIG_CRYPTO_CCM=y",
+    "CONFIG_CRYPTO_CMAC=y",
+    "CONFIG_CRYPTO_MD5=y",
     "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y",
     "CONFIG_KFENCE_DEFERRABLE=y",
     "CONFIG_KPROBES=y",
@@ -66,6 +71,8 @@ EXPECTED_DEVICES = [
     "zumapro",
 ]
 
+SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
 
 def fail(msg: str) -> None:
     print(f"FAIL: {msg}", file=sys.stderr)
@@ -78,6 +85,24 @@ def sha256_file(path: str) -> str:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def parse_sha256_file(path: str, expected_name: str | None = None) -> str:
+    if not os.path.isfile(path):
+        fail(f"Missing checksum file: {path}")
+    with open(path, "r", encoding="utf-8") as f:
+        lines = [ln.strip() for ln in f if ln.strip()]
+    if len(lines) != 1:
+        fail(f"Expected single checksum line in {path}, found {len(lines)}")
+    parts = lines[0].split(None, 1)
+    digest = parts[0].lower()
+    if not SHA256_HEX_RE.match(digest):
+        fail(f"Invalid SHA256 digest format in {path}: {parts[0]!r}")
+    if expected_name is not None:
+        if len(parts) != 2 or parts[1].lstrip("*") != expected_name:
+            actual_name = parts[1].lstrip("*") if len(parts) == 2 else ""
+            fail(f"Checksum filename mismatch in {path}: expected {expected_name!r}, got {actual_name!r}")
+    return digest
 
 
 def verify_config(kernel_tree: str) -> None:
@@ -150,22 +175,30 @@ def verify_vmlinux_symbols(kernel_tree: str) -> None:
     proc = subprocess.run([readelf, "-sW", vmlinux], capture_output=True, text=True, check=True)
     lines = proc.stdout.splitlines()
 
-    matches = [ln for ln in lines if "gki_protected_exports_symbols" in ln]
-    for ln in matches:
-        cols = ln.split()
-        # Format: Num: Value Size Type Bind Vis Ndx Name
-        if len(cols) >= 3:
-            size_tok = cols[2]
-            size = int(size_tok, 16) if size_tok.startswith("0x") else int(size_tok)
-            if size != 0:
-                fail(f"gki_protected_exports_symbols has non-zero size ({size}): {ln}")
-    print(f"OK: protected exports disabled in vmlinux (matches={len(matches)}, size=0)")
-
     sym_names: set[str] = set()
+    protected_matches: list[tuple[str, int]] = []
     for ln in lines:
         cols = ln.split()
+        # Format: Num: Value Size Type Bind Vis [Other] Ndx Name
         if len(cols) >= 8 and cols[0].endswith(":"):
-            sym_names.add(cols[-1])
+            name = cols[-1]
+            sym_names.add(name)
+            if name == "gki_protected_exports_symbols" or name.startswith("gki_protected_exports_symbols.llvm."):
+                size_tok = cols[2]
+                try:
+                    size = int(size_tok, 16) if size_tok.startswith(("0x", "0X")) else int(size_tok)
+                except ValueError:
+                    fail(f"Failed to parse size for {name} in readelf output: {ln}")
+                protected_matches.append((name, size))
+                if size != 0:
+                    fail(f"{name} has non-zero size ({size}): {ln}")
+        elif "gki_protected_exports_symbols" in ln:
+            fail(f"Malformed readelf line for gki_protected_exports_symbols: {ln}")
+
+    if not protected_matches:
+        fail("gki_protected_exports_symbols not found in vmlinux symbol table")
+    matched_list = ", ".join(n for n, _ in protected_matches)
+    print(f"OK: protected exports disabled in vmlinux (matches={len(protected_matches)}, size=0, symbols=[{matched_list}])")
 
     missing_syms = [
         req for req in REQUIRED_FEATURE_SYMBOLS
@@ -187,30 +220,63 @@ def verify_kmi(kernel_tree: str) -> None:
 
     symvers: dict[str, int] = {}
     with open(symvers_path, "r", encoding="utf-8") as f:
-        for line in f:
-            parts = line.rstrip("\n").split("\t")
-            if len(parts) >= 2:
+        for lineno, raw in enumerate(f, 1):
+            line = raw.strip()
+            if not line:
+                continue
+            parts = raw.rstrip("\r\n").split("\t")
+            if len(parts) < 2 or not parts[1]:
+                fail(f"Malformed Module.symvers line {lineno}: {raw.rstrip()}")
+            try:
                 symvers[parts[1]] = int(parts[0], 16)
+            except ValueError:
+                fail(f"Invalid CRC in Module.symvers line {lineno}: {raw.rstrip()}")
+    if not symvers:
+        fail(f"No symbols parsed from {symvers_path}")
 
     stg_crcs: dict[str, int] = {}
     cur: dict[str, str] = {}
     in_sym = False
+    block_start = 0
+    malformed_lines: list[tuple[int, str]] = []
+    malformed_blocks: list[int] = []
     kv_re = re.compile(r"^(\w+):\s*(.+)$")
     with open(stg_path, "r", encoding="utf-8") as f:
-        for raw in f:
+        for lineno, raw in enumerate(f, 1):
             line = raw.strip()
             if line == "elf_symbol {":
+                if in_sym:
+                    fail(f"Nested/unclosed elf_symbol block at line {lineno} (previous opened at line {block_start})")
                 in_sym = True
                 cur = {}
+                block_start = lineno
             elif in_sym:
                 if line == "}":
                     in_sym = False
-                    if cur.get("is_defined") == "true" and "name" in cur and "crc" in cur:
-                        stg_crcs[cur["name"]] = int(cur["crc"], 16)
-                else:
+                    if cur.get("is_defined") == "true":
+                        if "name" in cur and "crc" in cur:
+                            try:
+                                stg_crcs[cur["name"]] = int(cur["crc"], 16)
+                            except ValueError:
+                                malformed_blocks.append(block_start)
+                        else:
+                            malformed_blocks.append(block_start)
+                elif line:
                     m = kv_re.match(line)
                     if m:
                         cur[m.group(1)] = m.group(2).strip('"')
+                    else:
+                        malformed_lines.append((lineno, line))
+    if in_sym:
+        fail(f"Unclosed elf_symbol block starting at line {block_start} in {stg_path}")
+    if malformed_lines or malformed_blocks:
+        fail(
+            f"Malformed STG entries in {stg_path}: "
+            f"malformed_lines={len(malformed_lines)} {malformed_lines[:5]}, "
+            f"malformed_blocks={len(malformed_blocks)} {malformed_blocks[:5]}"
+        )
+    if not stg_crcs:
+        fail(f"No defined symbols parsed from {stg_path}")
 
     pixel_syms: list[str] = []
     with open(pixel_path, "r", encoding="utf-8") as f:
@@ -218,11 +284,14 @@ def verify_kmi(kernel_tree: str) -> None:
             s = line.strip()
             if s and not s.startswith("[") and not s.startswith("#"):
                 pixel_syms.append(s)
+    if not pixel_syms:
+        fail(f"No symbols parsed from {pixel_path}")
 
     gki_missing = [s for s in stg_crcs if s not in symvers]
     gki_mismatch = [(s, hex(stg_crcs[s]), hex(symvers[s])) for s in stg_crcs if s in symvers and symvers[s] != stg_crcs[s]]
 
     pix_missing = [s for s in pixel_syms if s not in symvers]
+    pix_stg_missing = [s for s in pixel_syms if s not in stg_crcs]
     pix_mismatch = [
         (s, hex(stg_crcs[s]), hex(symvers[s]))
         for s in pixel_syms
@@ -232,13 +301,46 @@ def verify_kmi(kernel_tree: str) -> None:
     print(
         f"KMI check: Module.symvers={len(symvers)}, "
         f"GKI STG={len(stg_crcs)} (missing={len(gki_missing)}, mismatch={len(gki_mismatch)}), "
-        f"Pixel={len(pixel_syms)} (missing={len(pix_missing)}, mismatch={len(pix_mismatch)})"
+        f"Pixel={len(pixel_syms)} (missing={len(pix_missing)}, stg_missing={len(pix_stg_missing)}, mismatch={len(pix_mismatch)})"
     )
-    if gki_missing or gki_mismatch or pix_missing or pix_mismatch:
+    if gki_missing or gki_mismatch or pix_missing or pix_stg_missing or pix_mismatch:
         fail(
             f"KMI check failed: gki_missing={gki_missing[:5]}, gki_mismatch={gki_mismatch[:5]}, "
-            f"pix_missing={pix_missing[:5]}, pix_mismatch={pix_mismatch[:5]}"
+            f"pix_missing={pix_missing[:5]}, pix_stg_missing={pix_stg_missing[:5]}, pix_mismatch={pix_mismatch[:5]}"
         )
+
+
+def safe_extract_zip(zf: zipfile.ZipFile, dest_dir: str) -> None:
+    bad_member = zf.testzip()
+    if bad_member is not None:
+        fail(f"Corrupt ZIP member: {bad_member}")
+
+    dest_real = os.path.realpath(dest_dir)
+    seen: set[str] = set()
+    for info in zf.infolist():
+        name = info.filename
+        if name in seen:
+            fail(f"Duplicate ZIP entry: {name}")
+        seen.add(name)
+
+        if not name or "\\" in name or name.startswith("/"):
+            fail(f"Unsafe ZIP entry path: {name}")
+        first_seg = name.split("/", 1)[0]
+        if ":" in first_seg:
+            fail(f"Unsafe ZIP entry with drive prefix: {name}")
+        norm = posixpath.normpath(name)
+        if norm == ".." or norm.startswith("../") or "/../" in f"/{name}/":
+            fail(f"Path traversal in ZIP entry: {name}")
+        if stat.S_ISLNK(info.external_attr >> 16):
+            fail(f"Symlink entry disallowed in ZIP: {name}")
+
+        rel = norm if not info.is_dir() else name.rstrip("/")
+        if rel and rel != ".":
+            target = os.path.realpath(os.path.join(dest_real, rel))
+            if os.path.commonpath([dest_real, target]) != dest_real:
+                fail(f"ZIP entry escapes destination directory: {name}")
+
+    zf.extractall(dest_real)
 
 
 def verify_zip(
@@ -246,6 +348,7 @@ def verify_zip(
     zip_path: str,
     magiskboot: str | None,
     expected_kmajor: str | None = None,
+    expected_kver: str | None = None,
 ) -> None:
     if not os.path.isfile(zip_path):
         fail(f"Missing ZIP archive: {zip_path}")
@@ -255,17 +358,15 @@ def verify_zip(
         fail(f"ZIP filename must be lowercase: {zip_base}")
 
     sha_file = zip_path + ".sha256"
-    if os.path.isfile(sha_file):
-        with open(sha_file, "r", encoding="utf-8") as f:
-            expected_zip_sha = f.read().strip().split()[0]
-        actual_zip_sha = sha256_file(zip_path)
-        if actual_zip_sha != expected_zip_sha:
-            fail(f"ZIP SHA256 mismatch: expected {expected_zip_sha}, got {actual_zip_sha}")
-        print(f"OK: ZIP SHA256 verified ({actual_zip_sha})")
+    expected_zip_sha = parse_sha256_file(sha_file, expected_name=zip_base)
+    actual_zip_sha = sha256_file(zip_path)
+    if actual_zip_sha != expected_zip_sha:
+        fail(f"ZIP SHA256 mismatch: expected {expected_zip_sha}, got {actual_zip_sha}")
+    print(f"OK: ZIP SHA256 verified ({actual_zip_sha})")
 
     with tempfile.TemporaryDirectory() as tmp:
         with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(tmp)
+            safe_extract_zip(zf, tmp)
 
         ak_sh = os.path.join(tmp, "anykernel.sh")
         image_path = os.path.join(tmp, "Image")
@@ -286,9 +387,10 @@ def verify_zip(
             fail("Pre-flash target boot kernel check ($SPLITIMG/kernel) missing from anykernel.sh")
         if expected_kmajor and f'!= "{expected_kmajor}"' not in ak_txt:
             fail(f"Expected kernel major guard '!= \"{expected_kmajor}\"' missing from anykernel.sh")
+        if expected_kver and f'!= "{expected_kver}"' not in ak_txt:
+            fail(f"Expected kernel patchlevel warning guard '!= \"{expected_kver}\"' missing from anykernel.sh")
 
-        with open(image_sha_path, "r", encoding="utf-8") as f:
-            exp_img_sha = f.read().strip().split()[0]
+        exp_img_sha = parse_sha256_file(image_sha_path, expected_name="Image")
         act_img_sha = sha256_file(image_path)
         if act_img_sha != exp_img_sha:
             fail(f"Bundled Image.sha256 mismatch: expected {exp_img_sha}, got {act_img_sha}")
@@ -364,6 +466,7 @@ def main() -> None:
             os.path.abspath(args.zip),
             os.path.abspath(args.magiskboot) if args.magiskboot else None,
             expected_kmajor=expected_kmajor,
+            expected_kver=ver_src,
         )
 
 

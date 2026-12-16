@@ -96,7 +96,12 @@ fi;
 if [ "$cur_kmajor" != "@KMAJOR@" ]; then
   abort "Incompatible kernel version: target boot has '$cur_kver' ($cur_kmajor), but this package requires @KMAJOR@.x. Aborting...";
 fi;
-ui_print "Verified target boot kernel version: $cur_kver (@KMAJOR@.x OK)";
+if [ "$cur_kver" != "@KVER@" ]; then
+  ui_print "Warning: target boot is '$cur_kver', but this package is '@KVER@' (same @KMAJOR@.x KMI; continuing).";
+  ui_print "For best compatibility, matching your stock @KMAJOR@.x version is recommended.";
+else
+  ui_print "Verified target boot kernel version: $cur_kver (exact match)";
+fi;
 
 # Back up stock boot image before modifying $BLOCK
 BACKUP_PATH="";

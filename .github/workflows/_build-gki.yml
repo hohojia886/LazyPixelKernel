@@ -43,7 +43,7 @@ jobs:
       has_builds: ${{ steps.eval.outputs.has_builds }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Resolve certified upstream branches
         id: upstream
@@ -165,17 +165,21 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             git curl python3 zip unzip file xz-utils ca-certificates
           mkdir -p "$HOME/.local/bin"
-          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/.local/bin/repo"
+          REPO_TAG="v2.71"
+          REPO_SHA256="05f571deafd6ed6da0d20fa707dde29aa5624dbf35553d697a40dbdd4c8d178a"
+          curl -fsSL "https://gerrit.googlesource.com/git-repo/+/refs/tags/${REPO_TAG}/repo?format=TEXT" \
+            | base64 -d > "$HOME/.local/bin/repo"
+          echo "${REPO_SHA256}  $HOME/.local/bin/repo" | sha256sum -c -
           chmod +x "$HOME/.local/bin/repo"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Checkout LazyPixelKernel repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: lazy-src
 
       - name: Cache packaging tools (AnyKernel3 & Magisk)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: /tmp/pkg_cache
           key: pkg-cache-${{ runner.os }}-${{ hashFiles('lazy-src/packaging/make-zip.sh') }}
@@ -230,7 +234,7 @@ jobs:
             --magiskboot /tmp/magiskboot-x86_64
 
       - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: lazy-pixel-kernel-gki-${{ matrix.target.kver }}-${{ matrix.target.rev }}
           path: out/${{ matrix.target.zip_name }}*
@@ -269,7 +273,7 @@ jobs:
               f"- **Kernel Release**: `{os.environ['KREL']}`",
               "- **Features**:",
               "  - Pure GKI `boot`-only AnyKernel3 repack (leaves `init_boot`, `vendor_boot`, `vendor_dlkm`, `system_dlkm`, `dtbo` untouched)",
-              f"  - Pre-flash kernel major.minor safety check (requires target `boot` to run `{os.environ['KMAJOR']}.x`)",
+              f"  - Pre-flash kernel version safety guard (aborts if target `boot` is not `{os.environ['KMAJOR']}.x`; warns if patchlevel differs from `{os.environ['KVER']}`)",
               "  - KMI-safe TCP BBRv3 with `bbr3_sock_priv` lifecycle safety (`bbr3` default; `bbr`, `westwood`, `cubic`, `reno` also built in)",
               "  - Default qdisc `fq` (`CONFIG_NET_SCH_DEFAULT=y`, `CONFIG_DEFAULT_FQ=y`)",
               "  - Built-in CAKE qdisc auto-attached on Wi-Fi Hotspot (`ap_br_*`) and USB Tethering (`ncm[0-9]*`, `rndis[0-9]*`) (`diffserv3`, `triple-isolate`, `nat`)",
