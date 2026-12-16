@@ -45,11 +45,9 @@ Before altering patches, Kconfig flags, packaging scripts, or workflows, preserv
    - Because this Pure GKI `boot`-only kernel does not hold Google's release signing key and intentionally leaves stock `system_dlkm` intact, stock `system_dlkm` modules load with `mod->sig_ok == false` and fail with `-EACCES` unless protected exports enforcement is disabled.
    - `gki_module_unprotected.h` (`gki_is_module_unprotected_symbol`) and `CONFIG_MODULE_SIG=y` / `CONFIG_MODULE_SIG_PROTECT=y` remain active. Emptying `ABI_PROTECTED_EXPORTS_FILE` produces a zero-sized `gki_protected_exports_symbols` symbol (`size=0`) in `vmlinux`.
 
-5. **Network & CAKE defaults (`patches/0002-*`, `patches/0005-*`)**
+5. **Network defaults (`patches/0005-*`)**
    - `net.ipv4.tcp_ecn` is intentionally left at AOSP stock (`2` in Linux/Android GKI) — forcing `1` caused media playback stalls on real-world servers/middleboxes during hardware testing.
-   - `patches/0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch` attaches `cake` (`diffserv3`, `triple-isolate`, `unlimited`, `rate_bps = 0`, no `module_param`) to egress (**client download direction**) on `ap_br_*`, `ncm[0-9]*`, and `rndis[0-9]*`.
-   - LAN-side `CAKE_FLOW_NAT_FLAG` is intentionally **not** enabled on tethering interfaces because `PREROUTING` has already de-NATted client destination IPs before LAN egress, avoiding redundant per-packet `cake_update_flowkeys()` conntrack/tuple overhead.
-   - Because Linux bridges (`ap_br_*`) carry `IFF_NO_QUEUE` (no driver backpressure) and cellular speeds vary widely, the kernel stays `unlimited` by default; active AQM / bufferbloat control on Wi-Fi hotspot requires a userspace `tc qdisc change ... bandwidth` cap at ~85–90% of measured speed. Stock GKI already enables `CONFIG_IFB=y` (`ifb0`/`ifb1`) for optional userspace client-upload shaping.
+   - CAKE auto-attachment (`patches/0002-*`) and `CONFIG_NET_SCH_CAKE=y` were intentionally removed after real-device telemetry (`tc -s qdisc show dev ap_br_wlan2`: `356,471 pkt`, `dropped 2`, `requeues 0`) confirmed negligible benefit under fluctuating cellular throughput and `IFF_NO_QUEUE` bridge forwarding; Wi-Fi hotspot (`ap_br_*`) stays on stock `noqueue` and USB/other interfaces use global default `fq`. Note: [`patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch`](patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch) retains its historical filename so existing references remain valid, even though `CONFIG_NET_SCH_CAKE=y` was removed from it.
 
 6. **Pre-flash kernel version guard (`packaging/anykernel.sh.in`)**
    - Unpacks target `$SPLITIMG/kernel` first (falls back to `uname -r` only if absent) and **aborts** on `major.minor != @KMAJOR@` (`6.1`).
@@ -63,6 +61,40 @@ Before altering patches, Kconfig flags, packaging scripts, or workflows, preserv
    - Do not rename `patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch`.
    - License: GNU General Public License v2.0 in [`LICENSE`](LICENSE).
    - Keep English docs (`README.md`, `BBRv3.md`, `CHANGELOG.md` — 100% English except line-3 switcher) and Traditional Chinese docs (`README_ZHT.md`, `BBRv3_ZHT.md`, `CHANGELOG_ZHT.md`) synchronized.
+
+---
+
+## [2026-12-16] Remove CAKE Qdisc (Patch 0002 & CONFIG_NET_SCH_CAKE)
+
+### Summary
+Completely removed CAKE auto-attachment (`patches/0002`) and `CONFIG_NET_SCH_CAKE=y` (`patches/0003`) to keep the kernel lean on pure `fq` / stock `noqueue` after real-device hotspot measurements showed minimal practical benefit under variable cellular speeds.
+
+### Changes
+
+- **Removed `patches/0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch`**
+  - Deleted via `git rm` (`scripts/apply-patches.sh` applies `*.patch` dynamically in sort order, so `0003`–`0005` keep their original filenames and numbers).
+
+- **`patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch`**
+  - Removed `+CONFIG_NET_SCH_CAKE=y` and updated patch commit subject while keeping the historical patch filename unchanged.
+
+- **`scripts/verify-kernel.py`**
+  - Removed `"CONFIG_NET_SCH_CAKE=y"` from `REQUIRED_CONFIG_LINES` and `"cake_qdisc_ops"` from `REQUIRED_FEATURE_SYMBOLS`.
+
+- **`packaging/anykernel.sh.in` & `.github/workflows/_build-gki.yml`**
+  - Removed `CAKE/tether` from `kernel.string` in `packaging/anykernel.sh.in`.
+  - Removed the CAKE feature bullet and `tc qdisc | grep -E -A2 'ap_br_|ncm[0-9]|rndis[0-9]'` verification line from `.github/workflows/_build-gki.yml` Release notes template.
+
+- **Documentation**
+  - Updated [`README.md`](README.md), [`README_ZHT.md`](README_ZHT.md), [`CHANGELOG.md`](CHANGELOG.md), and [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md) to remove CAKE feature listings/smoke tests and document the removal rationale.
+
+### Rationale
+- Real-device measurement (`tc -s qdisc show dev ap_br_wlan2`: `sent 454435270 bytes 356471 pkt (dropped 2, overlimit 0, requeues 0)`) confirmed that `unlimited` CAKE on an `IFF_NO_QUEUE` Linux bridge performs per-packet hashing/scheduling with almost zero queueing/AQM action.
+- Static CAKE `bandwidth` limits are unsuitable for mobile cellular links whose throughput fluctuates dynamically (measured 20–450+ Mbps across locations and bands).
+- Stock GKI already ships `fq` (global default), `fq_codel`, `codel`, `htb`, `tbf`, and `CONFIG_IFB=y`; removing `0002` restores zero-overhead stock `noqueue` bridge forwarding, uses `fq` on USB tethering alongside BBRv3, shrinks kernel `Image` size, and eliminates custom `net/sched/` maintenance patches.
+
+### Verification
+- Verified `scripts/apply-patches.sh` (all 4 remaining patches `0001`, `0003`, `0004`, `0005`) applies cleanly across all 4 certified AOSP tags (`2026-03_r26`, `2026-06_r22`, `2026-09_r11`, `2026-12_r1`).
+- Verified `patches/0001*`, `patches/0004*`, and `patches/0005*` untouched; confirmed YAML, shell/Python syntax, bilingual hygiene, and `100755` script permissions.
 
 ---
 

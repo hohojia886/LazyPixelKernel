@@ -17,7 +17,6 @@ import zipfile
 
 REQUIRED_CONFIG_LINES = [
     "CONFIG_NET_SCH_FQ=y",
-    "CONFIG_NET_SCH_CAKE=y",
     "CONFIG_NET_SCH_DEFAULT=y",
     "CONFIG_DEFAULT_FQ=y",
     'CONFIG_DEFAULT_NET_SCH="fq"',
@@ -159,7 +158,6 @@ def find_llvm_readelf(kernel_tree: str) -> str:
 
 
 REQUIRED_FEATURE_SYMBOLS = [
-    "cake_qdisc_ops",
     "bbr3_release",
     "ntfs_fs_type",
     "cifs_fs_type",

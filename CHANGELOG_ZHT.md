@@ -45,11 +45,9 @@
    - 自編 Pure GKI `boot`-only 核心不具備 Google 原廠私鑰且刻意保留原廠 `system_dlkm`，載入原廠模組時 `mod->sig_ok` 為 `false`，若不停用受保護匯出強制檢查，原廠 `system_dlkm` 模組將因 `-EACCES` 無法載入。
    - `gki_module_unprotected.h`（`gki_is_module_unprotected_symbol`）與 `CONFIG_MODULE_SIG=y`／`CONFIG_MODULE_SIG_PROTECT=y` 均維持啟用；清空 `ABI_PROTECTED_EXPORTS_FILE` 後會在 `vmlinux` 產出大小為 `0` 的 `gki_protected_exports_symbols`。
 
-5. **網路與 CAKE 預設值（`patches/0002-*`、`patches/0005-*`）**
+5. **網路預設值（`patches/0005-*`）**
    - `net.ipv4.tcp_ecn` 刻意維持 AOSP 原廠設定（`2`）——實機測試顯示強制改為 `1` 會在部分遠端伺服器或中介設備造成影音串流卡頓。
-   - `patches/0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch` 於 `ap_br_*`、`ncm[0-9]*` 與 `rndis[0-9]*` 的出口（**用戶端下載方向**）自動掛載 `cake`（`diffserv3`、`triple-isolate`、`unlimited`，`rate_bps = 0`，不加 `module_param`）。
-   - LAN 側熱點／USB 共享介面刻意**不**啟用 `CAKE_FLOW_NAT_FLAG`，因封包在 `PREROUTING` 階段已完成反 NAT 還原各用戶端私有 IP，可省去每個封包無謂的 `cake_update_flowkeys()` 查詢開銷。
-   - 由於 Linux 橋接介面（`ap_br_*`）屬 `IFF_NO_QUEUE`（無下層驅動背壓）且行動網路速率隨環境大幅波動，核心預設維持不限速（`unlimited`）；若需於 Wi-Fi 熱點積極消除 bufferbloat，應於使用者空間以 `tc qdisc change ... bandwidth` 設為實測速度的 85%–90%。原廠 GKI 已內建 `CONFIG_IFB=y`（`ifb0`/`ifb1`），可供進階用戶端上傳整形使用。
+   - CAKE 自動掛載（`patches/0002-*`）與 `CONFIG_NET_SCH_CAKE=y` 已刻意移除：實機量測（`tc -s qdisc show dev ap_br_wlan2`：`356,471 pkt`、`dropped 2`、`requeues 0`）證實於變動劇烈的行動網路與 `IFF_NO_QUEUE` 橋接介面幾乎無實際效益；移除後 Wi-Fi 熱點（`ap_br_*`）恢復原廠 `noqueue` 快路徑，USB 與其他介面則使用全域預設 `fq`。註：[`patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch`](patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch) 雖已移除 `CONFIG_NET_SCH_CAKE=y`，但刻意保留歷史檔名以維持既有文件連結有效。
 
 6. **刷機前核心版本安全檢查（`packaging/anykernel.sh.in`）**
    - 優先解包目標分區的 `$SPLITIMG/kernel` 檢查版本（僅在不存在時退回 `uname -r`），當 `major.minor != @KMAJOR@`（`6.1`）時**強制中止**。
@@ -63,6 +61,40 @@
    - 不可更名 `patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch`。
    - 授權條款：採用 GNU General Public License v2.0（[`LICENSE`](LICENSE)）。
    - 維持英文文件（`README.md`、`BBRv3.md`、`CHANGELOG.md`，除第 3 行語言切換外全英文）與繁體中文文件（`README_ZHT.md`、`BBRv3_ZHT.md`、`CHANGELOG_ZHT.md`，無簡體字）同步。
+
+---
+
+## [2026-12-16] 移除 CAKE 佇列規則（刪除 0002 修補與 `CONFIG_NET_SCH_CAKE`）
+
+### 摘要
+徹底移除 CAKE 自動掛載（`patches/0002`）與 `CONFIG_NET_SCH_CAKE=y`（`patches/0003`），在實機熱點數據證實變動行動網路環境下效益極低後，讓核心回歸純淨的 `fq`／原廠 `noqueue` 路徑。
+
+### 變更內容
+
+- **移除 `patches/0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch`**
+  - 透過 `git rm` 刪除（[`scripts/apply-patches.sh`](scripts/apply-patches.sh) 會動態依序搜尋 `*.patch`，因此 `0003`–`0005` 無需更名）。
+
+- **`patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch`**
+  - 移除 `+CONFIG_NET_SCH_CAKE=y` 並更新 commit 主旨，同時保留原始檔案名稱不變。
+
+- **`scripts/verify-kernel.py`**
+  - 從 `REQUIRED_CONFIG_LINES` 移除 `"CONFIG_NET_SCH_CAKE=y"`，並從 `REQUIRED_FEATURE_SYMBOLS` 移除 `"cake_qdisc_ops"`。
+
+- **`packaging/anykernel.sh.in` 與 `.github/workflows/_build-gki.yml`**
+  - 從 `packaging/anykernel.sh.in` 的 `kernel.string` 移除 `CAKE/tether`。
+  - 從 `.github/workflows/_build-gki.yml` Release Notes 範本刪除 CAKE 功能描述與 `tc qdisc | grep -E -A2 'ap_br_|ncm[0-9]|rndis[0-9]'` 驗證行。
+
+- **文件**
+  - 更新 [`README.md`](README.md)、[`README_ZHT.md`](README_ZHT.md)、[`CHANGELOG.md`](CHANGELOG.md) 與 [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md)，移除 CAKE 特色表格／測試指令並記錄移除理由。
+
+### 設計理由
+- 實機測試數據（`tc -s qdisc show dev ap_br_wlan2`：`sent 454435270 bytes 356471 pkt (dropped 2, overlimit 0, requeues 0)`）顯示 `unlimited` CAKE 在 `IFF_NO_QUEUE` 橋接介面幾乎不觸發佇列管理，卻增加每個封包的雜湊／排程計算成本。
+- 固定頻寬上限難以應對行動網路劇烈波動的速率（實測依地點與頻段在 20–450+ Mbps 間跳動）。
+- 原廠 GKI 已內建 `fq`（全域預設）、`fq_codel`、`codel`、`htb`、`tbf` 與 `CONFIG_IFB=y`；徹底移除 `0002` 與 `CONFIG_NET_SCH_CAKE` 可讓 `ap_br_*` 恢復零負擔的原廠 `noqueue` 轉發、USB 共享使用與 BBRv3 搭配的最佳 `fq`，同時縮小 `Image` 體積並免去自訂 `net/sched/` C 碼維護成本。
+
+### 驗證紀錄
+- 針對全部 4 個認證 AOSP tag（`2026-03_r26`、`2026-06_r22`、`2026-09_r11`、`2026-12_r1`）驗證 [`scripts/apply-patches.sh`](scripts/apply-patches.sh)（其餘 4 支 patch `0001`、`0003`、`0004`、`0005`）皆零衝突套用通過。
+- 確認 `patches/0001*`、`patches/0004*`、`patches/0005*` 未異動；通過 YAML、Shell／Python 語法、雙語純淨度與 `100755` 權限檢查。
 
 ---
 
