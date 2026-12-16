@@ -1,0 +1,182 @@
+# 變更紀錄（Changelog）
+
+[English](CHANGELOG.md) | 繁體中文
+
+本檔案記錄 `LazyPixelKernel` 的架構基線、非顯性設計約束與依時間排序的更新歷史。內容採結構化格式撰寫，便於日後的 AI 開發助理與人類維護者在修改程式碼前，快速還原設計意圖、不變原則與權衡依據。
+
+---
+
+## 格式與維護規範（供 AI 助理與維護者參考）
+
+日後對本儲存庫進行任何非瑣碎變更時，請於「**專案不變原則與非顯性設計決策**」下方以倒序插入新的日期區塊（`## [YYYY-MM-DD] <簡短標題>`），並包含以下小節：
+
+- **摘要（Summary）**：以 1–3 句話說明改動內容與目的。
+- **變更內容（Changes）**：依元件（`patches/`、`scripts/`、`packaging/`、`.github/workflows/`、文件）分組列點，標明精確檔案路徑、符號／組態名稱，以及固定的版本號、commit SHA 與 SHA256 雜湊值。
+- **設計理由與不採納建議（Rationale & Rejected Suggestions）**：記錄重要權衡，以及經查證後刻意不採納的外部審查意見與原因。
+- **驗證紀錄（Verification）**：列出實際執行的驗證指令與結果。
+
+請保持紀錄精確、客觀，並維持英文版 [`CHANGELOG.md`](CHANGELOG.md) 與本檔 [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md) 同步更新（如同 [`README.md`](README.md)／[`README_ZHT.md`](README_ZHT.md) 與 [`BBRv3.md`](BBRv3.md)／[`BBRv3_ZHT.md`](BBRv3_ZHT.md)）。
+
+---
+
+## 專案不變原則與非顯性設計決策
+
+在修改核心修補檔、Kconfig 組態、打包腳本或 CI 流程前，請維持或有意識地重新評估下列原則：
+
+1. **Pure GKI 純 `boot` 分區邊界（不納入侵入式 Root／廠商掛鉤）**
+   - 僅透過 AnyKernel3 將核心 `Image` 重打包至 `boot` 分區（`BLOCK=boot`），完全保留原廠 `init_boot`、`vendor_boot`、`vendor_kernel_boot`、`vendor_dlkm`、`system_dlkm` 與 `dtbo`。
+   - [`scripts/verify-kernel.py`](scripts/verify-kernel.py) 強制禁止的組態樣式：`KERNELSU`、`SUSFS`、`SCHED_BORE`、`*_KSU*`。
+   - 完整保留模組簽章與 ABI 保護：`CONFIG_MODVERSIONS=y`、`CONFIG_MODULE_SIG=y`、`CONFIG_MODULE_SIG_PROTECT=y` 與 `CONFIG_KPROBES=y`（維持原廠 `SCHEDSTATS`）。
+   - 對 `common/android/abi_gki_aarch64.stg` 與 `common/android/abi_gki_aarch64_pixel` 兩份 ABI 清單維持零 KMI CRC 漂移（於 `patches/0001-*` 透過 `#ifndef __GENKSYMS__` 與 `ANDROID_KABI_USE` 達成）。
+
+2. **BBRv3 的 KMI 安全生命週期與掉包通知機制（`patches/0001-*`）**
+   - `struct bbr3`（約 152 B）透過 `struct bbr3_sock_priv`（`state`、`owner == sk`、`magic`）於堆積動態配置在 104 位元組的 `icsk_ca_priv` 後方，防範 `sk_clone_lock()` 造成的指標別名與雙重釋放。
+   - 全部 10 個註冊於 `tcp_bbr_cong_ops` 的回呼與掉包掛鉤函式皆保留 `if (!bbr || !bbr->initialized)` 作為縱深防禦；當極端 OOM 導致 `bbr3_init()` 內的 `kzalloc()` 失敗時，內建編譯模式（`#ifndef MODULE`）會進一步將 `inet_csk(sk)->icsk_ca_ops` 退回 `&tcp_reno`，避免該連線的 cwnd 陷入凍結無反應狀態。選用 `tcp_reno` 而非 `cubic`，是因為 `net/ipv4/tcp_cubic.c` 的 `cubictcp` 為 `static` 私有變數且具內部狀態，而 `tcp_reno` 是 Linux 核心原生（`net/ipv4/tcp_cong.c`，宣告於 `include/net/tcp.h`）無狀態、零依賴的標準安全備胎。
+   - `tcp_notify_skb_loss_event()` 改採專用旗標位元 `TCP_CONG_WANTS_SKB_LOST`（`0x8`，納入 `TCP_CONG_MASK` 與 `tcp_bbr_cong_ops.flags`）判斷，取代 `strncmp(ca_ops->name, "bbr3", 4)`，使 `struct tcp_congestion_ops` 維持凍結於 192 B 且對 KMI 零影響。
+
+3. **為何 `patches/0003-*` 從 `gki_defconfig` 移除 `CONFIG_CRYPTO_CCM`／`CMAC`／`MD5`**
+   - 在上游 AOSP `android14-6.1`（`fs/smb/client/Kconfig`）中，`config CIFS` 已明確宣告 `select CRYPTO_MD5`、`select CRYPTO_CMAC` 與 `select CRYPTO_CCM`。
+   - 啟用 `CONFIG_CIFS=y` 後若仍在 `arch/arm64/configs/gki_defconfig` 保留這三行，會違反正規化 `savedefconfig` 規則，導致 Kleaf 的 `check_defconfig` 編譯失敗。
+   - **切勿**在 `patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch` 恢復這三行；最終編譯 `.config` 中三者皆為 `=y`，並已由 [`scripts/verify-kernel.py`](scripts/verify-kernel.py) 的 `REQUIRED_CONFIG_LINES` 強制驗證。
+   - `CONFIG_NTFS3_FS=y` 與 `CONFIG_CIFS=y` 刻意採核心內建（`=y`）而非 `.ko` 模組，因純 `boot` 分區模式不更動 `system_dlkm`／`vendor_dlkm`。
+
+4. **為何 `patches/0004-*` 停用 `gki_protected_exports_symbols`**
+   - 在 AOSP `kernel/module/main.c` 中，`if (!mod->sig_ok && gki_is_module_protected_export(...)) return -EACCES;` 會阻擋未通過本機編譯金鑰驗章的模組匯出 GKI 受保護符號。
+   - 自編 Pure GKI `boot`-only 核心不具備 Google 原廠私鑰且刻意保留原廠 `system_dlkm`，載入原廠模組時 `mod->sig_ok` 為 `false`，若不停用受保護匯出強制檢查，原廠 `system_dlkm` 模組將因 `-EACCES` 無法載入。
+   - `gki_module_unprotected.h`（`gki_is_module_unprotected_symbol`）與 `CONFIG_MODULE_SIG=y`／`CONFIG_MODULE_SIG_PROTECT=y` 均維持啟用；清空 `ABI_PROTECTED_EXPORTS_FILE` 後會在 `vmlinux` 產出大小為 `0` 的 `gki_protected_exports_symbols`。
+
+5. **網路與 CAKE 預設值（`patches/0002-*`、`patches/0005-*`）**
+   - `net.ipv4.tcp_ecn` 刻意維持 AOSP 原廠設定（`2`）——實機測試顯示強制改為 `1` 會在部分遠端伺服器或中介設備造成影音串流卡頓。
+   - `patches/0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch` 於 `ap_br_*`、`ncm[0-9]*` 與 `rndis[0-9]*` 的出口（**用戶端下載方向**）自動掛載 `cake`（`diffserv3`、`triple-isolate`、`unlimited`，`rate_bps = 0`，不加 `module_param`）。
+   - LAN 側熱點／USB 共享介面刻意**不**啟用 `CAKE_FLOW_NAT_FLAG`，因封包在 `PREROUTING` 階段已完成反 NAT 還原各用戶端私有 IP，可省去每個封包無謂的 `cake_update_flowkeys()` 查詢開銷。
+   - 由於 Linux 橋接介面（`ap_br_*`）屬 `IFF_NO_QUEUE`（無下層驅動背壓）且行動網路速率隨環境大幅波動，核心預設維持不限速（`unlimited`）；若需於 Wi-Fi 熱點積極消除 bufferbloat，應於使用者空間以 `tc qdisc change ... bandwidth` 設為實測速度的 85%–90%。原廠 GKI 已內建 `CONFIG_IFB=y`（`ifb0`/`ifb1`），可供進階用戶端上傳整形使用。
+
+6. **刷機前核心版本安全檢查（`packaging/anykernel.sh.in`）**
+   - 優先解包目標分區的 `$SPLITIMG/kernel` 檢查版本（僅在不存在時退回 `uname -r`），當 `major.minor != @KMAJOR@`（`6.1`）時**強制中止**。
+   - 同屬 `6.1.x` 時因 KMI 相容，若完整 `@KVER@` 子版本不同僅印出**警告（Warning）**並繼續刷寫，兼顧跨小版測試彈性與防呆提醒。
+
+7. **CI、腳本、授權與文件規範**
+   - Workflow 觸發條件：僅限排程（`build-6.1.yml`）與 `workflow_dispatch`，**切勿**加入 `push` 觸發。
+   - 編譯與快取：維持 `--config=stamp --config=fast --lto=thin`，且**僅快取** `/tmp/pkg_cache`（不快取 Bazel／Kleaf 建置產物）。
+   - 追蹤視窗：[`scripts/check-upstream.sh`](scripts/check-upstream.sh) 追蹤最新 `4` 個已通過 Google 認證的 `android14-6.1-YYYY-MM` 分支，遇缺漏 Release 依月份由舊到新依序重建（`max-parallel: 1`）。
+   - 檔案權限：維持 `packaging/make-zip.sh`、`scripts/apply-patches.sh`、`scripts/check-upstream.sh` 與 `scripts/verify-kernel.py` 四支腳本為 `100755`。
+   - 不可更名 `patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch`。
+   - 授權條款：採用 GNU General Public License v2.0（[`LICENSE`](LICENSE)）。
+   - 維持英文文件（`README.md`、`BBRv3.md`、`CHANGELOG.md`，除第 3 行語言切換外全英文）與繁體中文文件（`README_ZHT.md`、`BBRv3_ZHT.md`、`CHANGELOG_ZHT.md`，無簡體字）同步。
+
+---
+
+## [2026-12-16] BBRv3 OOM 退回與掉包旗標、移除 CAKE LAN NAT、GPL-2.0 授權與雙語變更紀錄
+
+### 摘要
+針對外部核心程式碼審查（Claude）逐項比對 [`patches/0001`](patches/0001-net-tcp-add-KMI-safe-BBRv3-with-bbr3_sock_priv.patch)、[`patches/0002`](patches/0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch)、上游 AOSP `android14-6.1` 原始碼與實機熱點 `tc -s` 統計數據。優化了 `0001`（OOM 時退回 `tcp_reno` + `TCP_CONG_WANTS_SKB_LOST` 旗標）與 `0002`（移除多餘的 LAN 側 `CAKE_FLOW_NAT_FLAG`），補齊 GPL-2.0 [`LICENSE`](LICENSE)，補充實機壓力測試與架構權衡說明，並新增繁體中文版 [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md)。
+
+### 變更內容
+
+- **`patches/0001-net-tcp-add-KMI-safe-BBRv3-with-bbr3_sock_priv.patch`**
+  - `include/net/tcp.h`：新增 `#define TCP_CONG_WANTS_SKB_LOST 0x8` 並納入 `TCP_CONG_MASK`（純巨集定義，對 KMI 零影響）。
+  - `net/ipv4/tcp_bbr3.c`：
+    - 於 `bbr3_init()` 遭遇 `kzalloc()` 失敗時加入 `#ifndef MODULE` 保護的 `inet_csk(sk)->icsk_ca_ops = &tcp_reno;` 退回機制，避免極端 OOM 下該條連線 cwnd 凍結，同時完整保留所有現有 `if (!bbr || !bbr->initialized)` 防護。
+    - 於 `tcp_bbr_cong_ops.flags` 加入 `TCP_CONG_WANTS_SKB_LOST`。
+  - `net/ipv4/tcp_input.c`：將 `tcp_notify_skb_loss_event()` 中的 `strncmp(ca_ops->name, "bbr3", 4) == 0` 改為 `ca_ops->flags & TCP_CONG_WANTS_SKB_LOST`。
+
+- **`patches/0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch`**
+  - `net/sched/sch_cake.c`：移除 `cake_init()` 中對 LAN 側 tethering 介面自動附加的 `CAKE_FLOW_NAT_FLAG`；保留 `diffserv3`、`triple-isolate` 與 `unlimited`（`rate_bps = 0`）。
+
+- **`.github/workflows/_build-gki.yml`**
+  - 將 Release Notes 的 CAKE 特色說明由 ``(`diffserv3`, `triple-isolate`, `nat`)`` 更新為 ``(`diffserv3`, `triple-isolate`, `unlimited`)``。
+
+- **`LICENSE`**
+  - 補上取自 AOSP `LICENSES/preferred/GPL-2.0` 之完整 GNU General Public License v2.0 原文。
+
+- **文件**
+  - 更新 [`BBRv3.md`](BBRv3.md) 與 [`BBRv3_ZHT.md`](BBRv3_ZHT.md)（步驟 2 與步驟 3），同步說明 `#ifndef MODULE` `tcp_reno` OOM 退回、完整回呼空指標防護及 `TCP_CONG_WANTS_SKB_LOST` 旗標分派。
+  - 更新 [`README.md`](README.md) 與 [`README_ZHT.md`](README_ZHT.md)：釐清 CAKE 僅控管出口（用戶端下載方向）、`IFF_NO_QUEUE` `unlimited` 行為、85%–90% 限速建議與原廠已內建 `CONFIG_IFB=y`；補充 `NTFS3`／`CIFS` 採 `=y` 的映像體積與攻擊面權衡；新增選用實機壓力測試（`tc -s qdisc show` 與 CC 切換 `/proc/slabinfo` 洩漏檢查）；新增授權條款章節；將 `README_ZHT.md` 連結指向 [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md)。
+  - 更新 [`CHANGELOG.md`](CHANGELOG.md) 並建立對應的 [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md) 與雙語切換連結。
+
+### 設計理由與審查查證紀錄
+- **Claude #1（指稱 `kzalloc` 失敗時 `bbr3_main`／`bbr3_set_state` 會 NULL 解參考造成 Panic）**：嚴重度屬誤判——逐行檢查 `0001` 確認全部 10 個註冊回呼（`bbr3_main`、`bbr3_set_state`、`bbr3_cwnd_event`、`bbr3_undo_cwnd`、`bbr3_ssthresh`、`bbr3_tso_segs` -> `bbr_tso_segs_generic`、`bbr3_get_info`、`bbr3_release`、`bbr3_sndbuf_expand`、`bbr3_init`）加上 `bbr3_skb_marked_lost` 與 `bbr_run_loss_probe_recovery` 皆已具備 `!bbr || !bbr->initialized` 防護，不會發生 Panic。但仍採納以 `#ifndef MODULE` 保護的 `&tcp_reno` 退回機制，讓遭遇極端 OOM 的單一 socket 維持正常壅塞控制而不致 cwnd 凍結，同時避免模組化編譯時發生 refcount 洩漏。
+- **Claude #2（熱點 CAKE 效果、`nat` 成本與固定預設上限）**：
+  - 實機執行 `tc -s qdisc show dev ap_br_wlan2` 測得 `sent 454435270 bytes 356471 pkt (dropped 2, overlimit 0, requeues 0)`，證實 Pixel 熱點流量確實經過 `ap_br_wlan2` 的 CAKE（未被硬體卸載繞過），同時印證 `IFF_NO_QUEUE` 搭配 `unlimited` 時佇列累積極低。
+  - 查閱上游 AOSP `net/sched/sch_cake.c`（`cake_update_flowkeys`）確認 LAN 側出口封包在 `PREROUTING` 已完成反 NAT，故從 `0002` 移除多餘的 `CAKE_FLOW_NAT_FLAG`。
+  - 不採納核心固定預設頻寬上限：實測手機本機（463.5 / 34.6 Mbps）與熱點用戶端（30.8–52.7 / 21.2–22.8 Mbps）落差甚大，寬鬆預設值在低速下無效、在高速 Wi-Fi 6E／USB 共享下又會誤限速，因此維持 `unlimited` 並於文件提供 85%–90% 調校指引。
+- **原廠 `CONFIG_IFB=y`**：已查證上游 AOSP `arch/arm64/configs/gki_defconfig`（L352）早已內建 `CONFIG_IFB=y`，無需修改核心組態。
+
+### 驗證紀錄
+- 針對全部 4 個活躍上游認證 tag（`android14-6.1-2026-03_r26`、`android14-6.1-2026-06_r22`、`android14-6.1-2026-09_r11`、`android14-6.1-2026-12_r1`）執行 `scripts/apply-patches.sh`（5 支 patch `0001`–`0005` 全數 `git am` 零衝突通過）。
+- 確認 `patches/0003*`、`patches/0004*`、`patches/0005*` 未異動。
+- 通過 YAML 語法（`.github/workflows/*.yml`）、Shell／Python 語法（`bash -n`、`py_compile`）、雙語規範與四支腳本 `100755` 權限檢查。
+
+---
+
+## [2026-12-16] 驗證器強化、供應鏈版本固定、子版本警告與 AI 變更紀錄
+
+### 摘要
+針對外部靜態程式碼審查報告（ChatGPT）比對實際 AOSP `android14-6.1` 核心原始碼與 CI 執行紀錄（`actions/runs/49227410486`）。落實高價值的驗證器防呆強化、外部建置依賴釘選與 SHA256 校驗、AnyKernel3 `6.1.x` 子版本不符警告，並建立結構化 `CHANGELOG.md`。五支核心修補檔（`patches/0001`–`0005`）經驗證無誤維持原樣。
+
+### 變更內容
+
+- **`scripts/verify-kernel.py`**
+  - 於 `REQUIRED_CONFIG_LINES` 加入 `CONFIG_CRYPTO_CCM=y`、`CONFIG_CRYPTO_CMAC=y` 與 `CONFIG_CRYPTO_MD5=y`，於最終 `.config` 驗證 `CONFIG_CIFS=y` 自動選入此三項演算法。
+  - 新增嚴格的 `parse_sha256_file()`，要求單行 64 碼十六進位雜湊值且檔名相符。
+  - 強化 `verify_vmlinux_symbols()`（審查 §2.1）：當符號表找不到 `gki_protected_exports_symbols`（含 `.llvm.*` 後綴）或 readelf 格式異常時直接判定失敗，並於 CI log 印出實際比對到的符號名稱與數量，同時強制 `size == 0`。
+  - 強化 `verify_kmi()`（審查 §2.2、§9.2）：
+    - 新增 `pix_stg_missing = [s for s in pixel_syms if s not in stg_crcs]` 並納入失敗條件（已驗證 `2026-03_r26`、`2026-06_r22`、`2026-09_r11`、`2026-12_r1` 皆為 `0`）。
+    - 拒絕空的 `symvers`／`stg_crcs`／`pixel_syms` 解析結果、格式錯誤的 `Module.symvers` 行、巢狀或未閉合 `elf_symbol {` 區塊、異常 key-value 行及缺 `name`/`crc` 的定義項目。
+  - 強化 `verify_zip()`（審查 §2.3、§9.1、§2.4）：
+    - 將 `.zip.sha256` 改為強制存在並透過 `parse_sha256_file()` 驗證格式與檔名。
+    - 同等驗證內部 `Image.sha256`（檔名須為 `Image`）。
+    - 新增 `safe_extract_zip()`：執行 `zf.testzip()`，拒絕重複 entry、絕對路徑、反斜線／磁碟機前綴、`..` 路徑穿越、symlink 與 `realpath` 逃逸。
+    - 驗證 `anykernel.sh` 同時包含 `@KMAJOR@` 中止檢查與 `@KVER@` 子版本警告語句。
+
+- **`packaging/anykernel.sh.in`**（審查 §2.4 方案 A）
+  - 維持 `cur_kmajor != "@KMAJOR@"`（`6.1`）時強制 `abort`。
+  - 同屬 `6.1.x` 但 `cur_kver != "@KVER@"` 時改以 `ui_print` 顯示警告並允許繼續刷寫。
+
+- **`packaging/make-zip.sh`**（審查 §3.1、§3.2）
+  - 將可變動的 `AnyKernel3` `refs/heads/master.tar.gz` 改釘固定 commit `41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1`（`AK3_SHA256=792b37fec7d1221570a4f1deb777a2d2cb8261596b1465a70bd7abfb30e268a2`）。
+  - 固定 Magisk `v31.0` APK 校驗值（`MAGISK_SHA256=2c8a488b9a5293e578e95ae4f07e3c57aba4feec4a52ca4dd852a2692d6dd4e8`），保留快取檔名 `Magisk-v31.0.apk` 以相容 `_build-gki.yml`。
+  - 新增 `verify_sha256()`，同時驗證新下載檔（先寫 `.tmp` 再原子移動）與快取檔，校驗失敗即自動刪除損毀檔案並中止。
+
+- **`.github/workflows/_build-gki.yml`**（審查 §3.3、§3.4）
+  - 將 GitHub Actions 全部釘選至完整 40 碼 commit SHA：
+    - `actions/checkout@11d5960a326750d5838078e36cf38b85af677262`（`v4.4.0`）
+    - `actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830`（`v4.3.0`）
+    - `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`（`v4.6.2`）
+  - 將未固定版本的 `storage.googleapis.com/git-repo-downloads/repo` 改從官方不可變 AOSP `git-repo` tag `v2.71` 下載並以 `sha256sum -c` 驗證（`REPO_SHA256=05f571deafd6ed6da0d20fa707dde29aa5624dbf35553d697a40dbdd4c8d178a`）。
+  - 同步更新 Release Notes 預刷機安全檢查描述。
+
+- **文件**
+  - 建立 [`CHANGELOG.md`](CHANGELOG.md) 並更新 [`README.md`](README.md) 與 [`README_ZHT.md`](README_ZHT.md)。
+
+### 設計理由與不採納建議
+- **審查 §7（建議在 `patches/0003-*` 恢復 `CONFIG_CRYPTO_CCM/CMAC/MD5`）**：不採納。查證 AOSP `fs/smb/client/Kconfig` 顯示 `config CIFS` 自動 `select` 此三項；補回 `gki_defconfig` 會導致 Kleaf `check_defconfig` 編譯失敗，改於 `verify-kernel.py` 斷言 `.config` 保留此三項 `=y`。
+- **審查 §4（建議縮小 `patches/0004-*` 範圍）**：不採納。查證 AOSP `kernel/module/main.c`（`!mod->sig_ok && gki_is_module_protected_export(...)`）確認停用受保護匯出強制檢查為純 `boot` 搭配原廠 `system_dlkm` 之結構性必要條件。
+- **審查 P2 SBOM／JSON manifest**：略過，避免過度設計；各 Release Notes 已完整記錄上游分支、認證 tag、`common` SHA、KREL 與 ZIP SHA256。
+- **AnyKernel3 子版本鎖定（§2.4）**：採「警告但允許繼續（方案 A）」取代硬性中止，兼顧 GKI `6.1.x` KMI 跨小版彈性與提醒效果。
+
+### 驗證紀錄
+- 通過 `bash -n`（`make-zip.sh`、`apply-patches.sh`、`check-upstream.sh`）、`python3 -m py_compile`（`verify-kernel.py`）與 workflow YAML 語法檢查。
+- 完成 `make-zip.sh` 冷下載、熱快取重驗與損毀快取拒絕測試，以及 `anykernel.sh` 方案 A 模擬測試（`6.1.182`、`6.1.172`、`6.6.50`）。
+- 完成 `verify-kernel.py` 全項正反單元與整合測試（含 Zip Slip、重複 entry、symlink、缺 sidecar、非法 hex 與異常 STG 攔截），以及 `git-repo v2.71` 下載與校驗測試。
+
+---
+
+## [2026-12-14] 初始正式版本（`dae34a3`）
+
+### 摘要
+建立乾淨的 Pure GKI（`android14-6.1`）基線儲存庫，並於 4 層認證滑動窗口完成首批四個正式版本發佈。
+
+### 基線元件
+- **核心修補檔（`patches/`）**
+  - `0001-net-tcp-add-KMI-safe-BBRv3-with-bbr3_sock_priv.patch`：具 `bbr3_sock_priv` 生命週期防護之 TCP BBRv3（詳見 [`BBRv3.md`](BBRv3.md)／[`BBRv3_ZHT.md`](BBRv3_ZHT.md)）與 `#ifndef __GENKSYMS__`／`ANDROID_KABI_USE` KMI 保護。
+  - `0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch`：於 `ap_br_*`、`ncm[0-9]*` 與 `rndis[0-9]*` 網路共享介面自動掛載 `cake`（當時含 `diffserv3`、`triple-isolate`、`nat`、`unlimited`）。
+  - `0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch`：啟用 `bbr3` 預設（內建 `bbr`／`westwood`／`cubic`）、預設 `fq`、`NET_SCH_CAKE`、TTL／HL netfilter、`NTFS3_FS` + `NTFS3_LZX_XPRESS`、`CIFS`、`WQ_POWER_EFFICIENT_DEFAULT` 與 `KFENCE_DEFERRABLE`。
+  - `0004-gki-disable-protected-exports-enforcement.patch`：清空 `gki_protected_exports_symbols` 以相容純 `boot` 模式下的原廠 `system_dlkm`。
+  - `0005-kernel-optimize-power-and-network-defaults.patch`：設定 `sysctl_tcp_slow_start_after_idle = 0` 與 `sysctl_stat_interval = 5 * HZ`，維持原廠 `net.ipv4.tcp_ecn = 2`。
+- **自動化、打包與驗證**
+  - `scripts/check-upstream.sh`、`scripts/apply-patches.sh`、`scripts/verify-kernel.py`。
+  - `packaging/make-zip.sh`、`packaging/anykernel.sh.in`（支援 Pixel 7 `gs201`、Pixel 8 `zuma`、Pixel 9 `zumapro` 共 14 個裝置代號）。
+  - `.github/workflows/build-6.1.yml` 與 `.github/workflows/_build-gki.yml` 依序追蹤最新 4 個認證分支。
+- **首批 CI 建置（`actions/runs/49227410486`）與發佈**
+  - 發佈 `v6.1.162-2026-03-r26`、`v6.1.172-2026-06-r22`、`v6.1.176-2026-09-r11` 與 `v6.1.182-2026-12-r1`（`Latest`），全數維持 0 KMI 缺失與不符。

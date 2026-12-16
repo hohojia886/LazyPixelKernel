@@ -1,5 +1,7 @@
 # Changelog
 
+English | [繁體中文](CHANGELOG_ZHT.md)
+
 This file records the architectural baseline, non-obvious design constraints, and chronological change history of `LazyPixelKernel`. It is structured so future AI coding agents and human maintainers can quickly reconstruct intent, invariants, and trade-offs before modifying code.
 
 ---
@@ -13,7 +15,7 @@ When making non-trivial changes to this repository, prepend a new dated section 
 - **Rationale & Rejected Suggestions**: Any design trade-offs or external recommendations intentionally declined (and why).
 - **Verification**: Exact commands/checks executed and observed outcomes.
 
-Keep this file strictly factual, concise, and in English so any agent session can parse it unambiguously alongside [`README.md`](README.md) and [`BBRv3.md`](BBRv3.md).
+Keep this file strictly factual, concise, and in English (except the line-3 language switcher) and mirror every update in [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md) (Traditional Chinese) alongside [`README.md`](README.md) and [`BBRv3.md`](BBRv3.md).
 
 ---
 
@@ -27,38 +29,90 @@ Before altering patches, Kconfig flags, packaging scripts, or workflows, preserv
    - Module signing and ABI protections preserved: `CONFIG_MODVERSIONS=y`, `CONFIG_MODULE_SIG=y`, `CONFIG_MODULE_SIG_PROTECT=y`, and `CONFIG_KPROBES=y` (`SCHEDSTATS` remains untouched/stock).
    - Zero KMI CRC drift required across both `common/android/abi_gki_aarch64.stg` and `common/android/abi_gki_aarch64_pixel` (via `#ifndef __GENKSYMS__` and `ANDROID_KABI_USE` guards in `patches/0001-*`).
 
-2. **Why `patches/0003-*` deletes `CONFIG_CRYPTO_CCM/CMAC/MD5` from `gki_defconfig`**
+2. **BBRv3 KMI-safe lifecycle & loss-hook design (`patches/0001-*`)**
+   - `struct bbr3` (~152 B) is heap-allocated behind the 104-byte `icsk_ca_priv` via `struct bbr3_sock_priv` (`state`, `owner == sk`, `magic`) to prevent `sk_clone_lock()` aliasing and double-free.
+   - All 10 registered `tcp_bbr_cong_ops` callbacks and loss hooks guard `if (!bbr || !bbr->initialized)` as defense-in-depth. On extreme OOM (`kzalloc` failure in `bbr3_init()`), built-in builds (`#ifndef MODULE`) additionally fall back to `inet_csk(sk)->icsk_ca_ops = &tcp_reno;` so the socket retains working congestion control instead of freezing its cwnd. `tcp_reno` is used (not `cubic`) because `cubictcp` in `net/ipv4/tcp_cubic.c` is `static` and stateful, whereas `tcp_reno` is Linux's standard stateless, zero-dependency built-in fallback (`net/ipv4/tcp_cong.c`, declared in `include/net/tcp.h`).
+   - Loss-event dispatch in `tcp_notify_skb_loss_event()` checks the dedicated opt-in flag `TCP_CONG_WANTS_SKB_LOST` (`0x8`, added to `TCP_CONG_MASK` and `tcp_bbr_cong_ops.flags`) rather than `strncmp(ca_ops->name, "bbr3", 4)`, keeping `struct tcp_congestion_ops` frozen at 192 B with 0 KMI impact.
+
+3. **Why `patches/0003-*` deletes `CONFIG_CRYPTO_CCM/CMAC/MD5` from `gki_defconfig`**
    - In AOSP `android14-6.1` (`fs/smb/client/Kconfig`), `config CIFS` executes `select CRYPTO_MD5`, `select CRYPTO_CMAC`, and `select CRYPTO_CCM`.
    - Keeping those three lines explicitly in `arch/arm64/configs/gki_defconfig` alongside `CONFIG_CIFS=y` violates normalized `savedefconfig` and causes Kleaf's `check_defconfig` step to fail.
    - Do **not** restore them in `patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch`. Their compiled `=y` presence is asserted in generated `.config` by `REQUIRED_CONFIG_LINES` in [`scripts/verify-kernel.py`](scripts/verify-kernel.py).
+   - `CONFIG_NTFS3_FS=y` and `CONFIG_CIFS=y` are intentionally built-in (not modules) because Pure GKI `boot`-only cannot ship extra `.ko` modules into `system_dlkm`/`vendor_dlkm`.
 
-3. **Why `patches/0004-*` disables `gki_protected_exports_symbols`**
+4. **Why `patches/0004-*` disables `gki_protected_exports_symbols`**
    - In AOSP `kernel/module/main.c`, `if (!mod->sig_ok && gki_is_module_protected_export(...)) return -EACCES;` blocks modules whose signatures fail verification against the kernel's ephemeral build key from exporting GKI protected symbols.
    - Because this Pure GKI `boot`-only kernel does not hold Google's release signing key and intentionally leaves stock `system_dlkm` intact, stock `system_dlkm` modules load with `mod->sig_ok == false` and fail with `-EACCES` unless protected exports enforcement is disabled.
    - `gki_module_unprotected.h` (`gki_is_module_unprotected_symbol`) and `CONFIG_MODULE_SIG=y` / `CONFIG_MODULE_SIG_PROTECT=y` remain active. Emptying `ABI_PROTECTED_EXPORTS_FILE` produces a zero-sized `gki_protected_exports_symbols` symbol (`size=0`) in `vmlinux`.
 
-4. **Network & CAKE defaults (`patches/0002-*`, `patches/0005-*`)**
+5. **Network & CAKE defaults (`patches/0002-*`, `patches/0005-*`)**
    - `net.ipv4.tcp_ecn` is intentionally left at AOSP stock (`2` in Linux/Android GKI) — forcing `1` caused media playback stalls on real-world servers/middleboxes during hardware testing.
-   - `patches/0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch` hooks `ap_br_*`, `ncm[0-9]*`, and `rndis[0-9]*` using `diffserv3`, `triple-isolate`, and `nat` in unshaped mode (`rate_bps = 0`, intentionally without a `module_param` limiter).
+   - `patches/0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch` attaches `cake` (`diffserv3`, `triple-isolate`, `unlimited`, `rate_bps = 0`, no `module_param`) to egress (**client download direction**) on `ap_br_*`, `ncm[0-9]*`, and `rndis[0-9]*`.
+   - LAN-side `CAKE_FLOW_NAT_FLAG` is intentionally **not** enabled on tethering interfaces because `PREROUTING` has already de-NATted client destination IPs before LAN egress, avoiding redundant per-packet `cake_update_flowkeys()` conntrack/tuple overhead.
+   - Because Linux bridges (`ap_br_*`) carry `IFF_NO_QUEUE` (no driver backpressure) and cellular speeds vary widely, the kernel stays `unlimited` by default; active AQM / bufferbloat control on Wi-Fi hotspot requires a userspace `tc qdisc change ... bandwidth` cap at ~85–90% of measured speed. Stock GKI already enables `CONFIG_IFB=y` (`ifb0`/`ifb1`) for optional userspace client-upload shaping.
 
-5. **Pre-flash kernel version guard (`packaging/anykernel.sh.in`)**
+6. **Pre-flash kernel version guard (`packaging/anykernel.sh.in`)**
    - Unpacks target `$SPLITIMG/kernel` first (falls back to `uname -r` only if absent) and **aborts** on `major.minor != @KMAJOR@` (`6.1`).
    - Within `6.1.x`, KMI stability permits cross-patchlevel flashing, so an exact `@KVER@` mismatch prints a **warning** rather than aborting, preserving user flexibility while nudging users toward matching their stock `6.1.x`.
 
-6. **CI, Script & Documentation Invariants**
+7. **CI, Script, License & Documentation Invariants**
    - Workflow triggers: scheduled cron (`build-6.1.yml`) + `workflow_dispatch` only; **never** add a `push` trigger.
    - Build flags: keep `--config=stamp --config=fast --lto=thin` and cache **only** `/tmp/pkg_cache` (never Bazel/Kleaf outputs).
    - Window policy: track latest `4` certified `android14-6.1-YYYY-MM` branches (`scripts/check-upstream.sh`), rebuilding missing releases sequentially in ascending month order (`max-parallel: 1`).
    - File permissions: keep mode `100755` on `packaging/make-zip.sh`, `scripts/apply-patches.sh`, `scripts/check-upstream.sh`, and `scripts/verify-kernel.py`.
    - Do not rename `patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch`.
-   - Keep `README.md` (100% English except line-3 switcher) and `README_ZHT.md` (Traditional Chinese) synchronized.
+   - License: GNU General Public License v2.0 in [`LICENSE`](LICENSE).
+   - Keep English docs (`README.md`, `BBRv3.md`, `CHANGELOG.md` — 100% English except line-3 switcher) and Traditional Chinese docs (`README_ZHT.md`, `BBRv3_ZHT.md`, `CHANGELOG_ZHT.md`) synchronized.
+
+---
+
+## [2026-12-16] BBRv3 OOM Fallback & Loss Flag, CAKE LAN NAT Removal, GPL-2.0 License, and Bilingual Changelog
+
+### Summary
+Verified an external kernel code review (Claude) against [`patches/0001`](patches/0001-net-tcp-add-KMI-safe-BBRv3-with-bbr3_sock_priv.patch), [`patches/0002`](patches/0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch), upstream AOSP `android14-6.1` sources, and real-device hotspot `tc -s` telemetry. Refined `0001` (OOM fallback to `tcp_reno` + `TCP_CONG_WANTS_SKB_LOST` flag) and `0002` (removed redundant LAN-side `CAKE_FLOW_NAT_FLAG`), added GPL-2.0 [`LICENSE`](LICENSE), documented runtime smoke tests and architectural trade-offs, and added Traditional Chinese [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md).
+
+### Changes
+
+- **`patches/0001-net-tcp-add-KMI-safe-BBRv3-with-bbr3_sock_priv.patch`**
+  - `include/net/tcp.h`: Added `#define TCP_CONG_WANTS_SKB_LOST 0x8` and included it in `TCP_CONG_MASK` (macro-only; 0 KMI impact).
+  - `net/ipv4/tcp_bbr3.c`:
+    - Added `#ifndef MODULE` fallback `inet_csk(sk)->icsk_ca_ops = &tcp_reno;` inside `bbr3_init()` when `kzalloc()` fails, preventing a frozen-cwnd no-op connection under extreme OOM while preserving all existing `if (!bbr || !bbr->initialized)` callback guards.
+    - Added `TCP_CONG_WANTS_SKB_LOST` to `tcp_bbr_cong_ops.flags`.
+  - `net/ipv4/tcp_input.c`: Replaced `strncmp(ca_ops->name, "bbr3", 4) == 0` in `tcp_notify_skb_loss_event()` with `ca_ops->flags & TCP_CONG_WANTS_SKB_LOST`.
+
+- **`patches/0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch`**
+  - `net/sched/sch_cake.c`: Removed automatic LAN-side `CAKE_FLOW_NAT_FLAG` assignment inside `cake_init()` for tethering interfaces; retained `diffserv3`, `triple-isolate`, and `unlimited` (`rate_bps = 0`).
+
+- **`.github/workflows/_build-gki.yml`**
+  - Updated Release notes CAKE feature line from ``(`diffserv3`, `triple-isolate`, `nat`)`` to ``(`diffserv3`, `triple-isolate`, `unlimited`)``.
+
+- **`LICENSE`**
+  - Added verbatim GNU General Public License v2.0 text extracted from AOSP `LICENSES/preferred/GPL-2.0`.
+
+- **Documentation**
+  - Updated [`BBRv3.md`](BBRv3.md) and [`BBRv3_ZHT.md`](BBRv3_ZHT.md) (Steps 2 & 3) to document the `#ifndef MODULE` `tcp_reno` OOM fallback, complete callback NULL guards, and `TCP_CONG_WANTS_SKB_LOST` flag dispatch.
+  - Updated [`README.md`](README.md) and [`README_ZHT.md`](README_ZHT.md): clarified CAKE egress direction / `IFF_NO_QUEUE` `unlimited` behavior / 85–90% tuning guidance / stock `CONFIG_IFB=y`; noted `NTFS3`/`CIFS` built-in (`=y`) trade-off; added optional runtime smoke tests (`tc -s qdisc show` and CC-toggle `/proc/slabinfo` leak check); added License section; linked `README_ZHT.md` to [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md).
+  - Updated [`CHANGELOG.md`](CHANGELOG.md) and created Traditional Chinese [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md) with cross-links.
+
+### Rationale & Audit Notes
+- **Claude #1 (claimed NULL deref panic on `kzalloc` failure in `bbr3_main`/`bbr3_set_state`)**: Severity claim was a false alarm — inspecting `0001` confirmed all 10 registered `tcp_bbr_cong_ops` callbacks (`bbr3_main`, `bbr3_set_state`, `bbr3_cwnd_event`, `bbr3_undo_cwnd`, `bbr3_ssthresh`, `bbr3_tso_segs` -> `bbr_tso_segs_generic`, `bbr3_get_info`, `bbr3_release`, `bbr3_sndbuf_expand`, `bbr3_init`) plus `bbr3_skb_marked_lost` and `bbr_run_loss_probe_recovery` already check `!bbr || !bbr->initialized`. The `#ifndef MODULE` fallback to `&tcp_reno` was nevertheless adopted so an OOM-hit socket continues operating with valid congestion control instead of a frozen cwnd, without risking a module refcount leak if compiled as `=m`.
+- **Claude #2 (hotspot CAKE effectiveness, `nat` overhead, and fixed bandwidth default)**:
+  - Real-device measurement (`tc -s qdisc show dev ap_br_wlan2`) showed `sent 454435270 bytes 356471 pkt (dropped 2, overlimit 0, requeues 0)`, proving Pixel hotspot traffic traverses `ap_br_wlan2` CAKE (not bypassed by hardware offload) while confirming `IFF_NO_QUEUE` + `unlimited` builds minimal queue.
+  - Confirmed in AOSP `net/sched/sch_cake.c` (`cake_update_flowkeys`) that LAN-side `CAKE_FLOW_NAT_FLAG` is redundant after `PREROUTING` de-NAT and removed it from `0002`.
+  - Declined a fixed kernel default bandwidth cap: real-device tests showed wide variance (phone 463.5/34.6 Mbps vs hotspot client 30.8–52.7/21.2–22.8 Mbps); a loose built-in default either exceeds the true bottleneck (no AQM effect) or artificially throttles faster 6 GHz / USB links. Kept `unlimited` + documented 85–90% `tc qdisc change` guidance.
+- **Stock `CONFIG_IFB=y`**: Confirmed already enabled in AOSP `arch/arm64/configs/gki_defconfig` (L352); no kernel config change needed.
+
+### Verification
+- Verified `scripts/apply-patches.sh` (`git am` for all 5 patches `0001`–`0005`) applies cleanly with zero conflicts across all 4 active certified AOSP tags: `android14-6.1-2026-03_r26`, `android14-6.1-2026-06_r22`, `android14-6.1-2026-09_r11`, and `android14-6.1-2026-12_r1`.
+- Verified `patches/0003*`, `patches/0004*`, and `patches/0005*` untouched.
+- Verified YAML syntax (`.github/workflows/*.yml`), shell/Python syntax (`bash -n`, `py_compile`), bilingual hygiene, and `100755` permissions on all 4 scripts.
 
 ---
 
 ## [2026-12-16] Verification Hardening, Supply-Chain Pinning, Patchlevel Warning, and AI Changelog
 
 ### Summary
-Audited an external static code review against actual AOSP `android14-6.1` kernel sources and CI build logs (`actions/runs/49227410486`). Implemented high-value verification hardening, external dependency pinning with SHA256 verification, a non-blocking `6.1.x` patchlevel mismatch warning in AnyKernel3, and created this structured `CHANGELOG.md`. Kernel patches (`patches/0001`–`0005`) were verified sound and left untouched.
+Audited an external static code review (ChatGPT) against actual AOSP `android14-6.1` kernel sources and CI build logs (`actions/runs/49227410486`). Implemented high-value verification hardening, external dependency pinning with SHA256 verification, a non-blocking `6.1.x` patchlevel mismatch warning in AnyKernel3, and created this structured `CHANGELOG.md`. Kernel patches (`patches/0001`–`0005`) were verified sound and left untouched.
 
 ### Changes
 

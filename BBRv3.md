@@ -150,32 +150,33 @@ On a freshly cloned socket whose `icsk_ca_priv` was copied from a listening pare
    - Check `bbr3_get_priv(sk)` first. If the **same** `sk` already owns a valid `state`, zero-reset (`memset(bbr, 0, sizeof(*bbr))`) and reuse it instead of leaking memory.
    - Otherwise allocate with context-appropriate GFP flags:
      `gfp_t gfp = (in_atomic() || in_softirq()) ? GFP_ATOMIC : GFP_KERNEL;`
-     followed by `kzalloc(sizeof(*bbr), gfp)` (and `pr_warn_ratelimited()` on failure).
-   - Bind `p->state = bbr; p->owner = sk; p->magic = BBR3_PRIV_MAGIC;`.
+     followed by `kzalloc(sizeof(*bbr), gfp)`. If allocation fails, log via `pr_warn_ratelimited()` and, for built-in builds (`#ifndef MODULE`), fall back to `&tcp_reno` (`inet_csk(sk)->icsk_ca_ops = &tcp_reno;`) so the connection retains working congestion control instead of freezing its cwnd.
+   - Otherwise bind `p->state = bbr; p->owner = sk; p->magic = BBR3_PRIV_MAGIC;`.
 2. **`bbr3_release(struct sock *sk)`**:
    - Verify `p->magic == BBR3_PRIV_MAGIC && p->owner == sk` before calling `kfree(p->state)`, then clear all three fields (`state = NULL`, `owner = NULL`, `magic = 0`).
 3. **Compile-time size guard in `bbr3_register()`**:
    - Enforce `BUILD_BUG_ON(sizeof(struct bbr3_sock_priv) > ICSK_CA_PRIV_SIZE);` (24 B <= 104 B).
 4. **Defensive NULL + `initialized` guards across all callbacks**:
-   - Guard `bbr3_cwnd_event()`, `bbr3_main()`, `bbr3_skb_marked_lost()`, `bbr3_undo_cwnd()`, `bbr3_ssthresh()`, `bbr3_get_info()`, and `bbr3_set_state()` with `if (!bbr || !bbr->initialized) return ...;` so an allocation failure never panics the kernel.
+   - Guard all 10 callbacks and loss hooks (`bbr3_cwnd_event()`, `bbr3_main()`, `bbr3_tso_segs()` -> `bbr_tso_segs_generic()`, `bbr3_skb_marked_lost()`, `bbr_run_loss_probe_recovery()`, `bbr3_undo_cwnd()`, `bbr3_ssthresh()`, `bbr3_get_info()`, and `bbr3_set_state()`) with `if (!bbr || !bbr->initialized) return ...;` as defense-in-depth (and for modular builds) so an allocation failure can never panic the kernel.
 
 ### Step 3: Keep `struct tcp_congestion_ops` Frozen at 192 Bytes
 
-Instead of adding `skb_marked_lost` to `struct tcp_congestion_ops`, store the callback inside `struct bbr3`:
+Instead of adding `skb_marked_lost` to `struct tcp_congestion_ops`, store the callback inside `struct bbr3` and advertise an opt-in bit (`TCP_CONG_WANTS_SKB_LOST = 0x8`, included in `TCP_CONG_MASK`) in `tcp_bbr_cong_ops.flags`:
 
 - In `bbr3_init()`: `bbr->skb_marked_lost = bbr3_skb_marked_lost;`
+- In `tcp_bbr_cong_ops`: include `TCP_CONG_WANTS_SKB_LOST` in `.flags`
 - In [`net/ipv4/tcp_input.c`](patches/0001-net-tcp-add-KMI-safe-BBRv3-with-bbr3_sock_priv.patch) (`tcp_notify_skb_loss_event()`):
 
 ```c
-if (ca_ops && strncmp(ca_ops->name, "bbr3", 4) == 0) {
+if (ca_ops && (ca_ops->flags & TCP_CONG_WANTS_SKB_LOST)) {
 	bbr3 = bbr3_get_priv(sk);
 	if (bbr3 && bbr3->skb_marked_lost)
 		bbr3->skb_marked_lost(sk, skb);
 }
 ```
 
-Checking `strncmp(ca_ops->name, "bbr3", 4) == 0` AND routing through `bbr3_get_priv(sk)` guarantees:
-- Other algorithms (`bbr` v1, `westwood`, `cubic`, `reno`) are never touched, allowing `CONFIG_TCP_CONG_BBR=y` and `CONFIG_TCP_CONG_BBR3=y` to coexist with zero symbol or runtime conflicts.
+Checking `ca_ops->flags & TCP_CONG_WANTS_SKB_LOST` AND routing through `bbr3_get_priv(sk)` guarantees:
+- Other algorithms (`bbr` v1, `westwood`, `cubic`, `reno`) are never touched — even any custom algorithm whose name happens to share a prefix — allowing `CONFIG_TCP_CONG_BBR=y` and `CONFIG_TCP_CONG_BBR3=y` to coexist with zero symbol or runtime conflicts.
 - Even if a socket switches algorithms or fails init, `bbr3_get_priv(sk)` validates `magic` and `owner == sk` before dereferencing anything.
 
 ### Step 4: Use Android's Official KABI Reserve in `struct tcp_sock` (`include/linux/tcp.h`)

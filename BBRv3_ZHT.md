@@ -150,32 +150,33 @@ static inline struct bbr3 *bbr3_get_priv(const struct sock *sk)
    - 先呼叫 `bbr3_get_priv(sk)`。若**同一個** `sk` 已經擁有合法的 `state`，直接清零（`memset(bbr, 0, sizeof(*bbr))`）重用，避免重複配置導致洩漏。
    - 若無，則依執行情境選擇正確的 GFP 旗標：
      `gfp_t gfp = (in_atomic() || in_softirq()) ? GFP_ATOMIC : GFP_KERNEL;`
-     並呼叫 `kzalloc(sizeof(*bbr), gfp)`（配置失敗時以 `pr_warn_ratelimited()` 記錄）。
-   - 綁定 `p->state = bbr; p->owner = sk; p->magic = BBR3_PRIV_MAGIC;`。
+     並呼叫 `kzalloc(sizeof(*bbr), gfp)`。若配置失敗，除了以 `pr_warn_ratelimited()` 記錄警告外，在內建模式（`#ifndef MODULE`）下會直接安全退回 `&tcp_reno`（`inet_csk(sk)->icsk_ca_ops = &tcp_reno;`），讓該條連線維持正常的壅塞控制而不至於因 cwnd 凍結而無法傳輸。
+   - 若成功則綁定 `p->state = bbr; p->owner = sk; p->magic = BBR3_PRIV_MAGIC;`。
 2. **`bbr3_release(struct sock *sk)`**：
    - 先驗證 `p->magic == BBR3_PRIV_MAGIC && p->owner == sk`，確認無誤後才呼叫 `kfree(p->state)`，並將三個欄位全部清除（`state = NULL`、`owner = NULL`、`magic = 0`）。
 3. **於 `bbr3_register()` 加入編譯期大小檢查**：
    - 強制執行 `BUILD_BUG_ON(sizeof(struct bbr3_sock_priv) > ICSK_CA_PRIV_SIZE);`（24 B <= 104 B）。
 4. **為所有回呼函式加上 `NULL` 與 `initialized` 防呆檢查**：
-   - 在 `bbr3_cwnd_event()`、`bbr3_main()`、`bbr3_skb_marked_lost()`、`bbr3_undo_cwnd()`、`bbr3_ssthresh()`、`bbr3_get_info()` 與 `bbr3_set_state()` 開頭一律檢查 `if (!bbr || !bbr->initialized) return ...;`，確保即便遭遇記憶體配置失敗也絕不觸發 kernel panic。
+   - 在全部 10 個註冊回呼與掉包掛鉤函式（`bbr3_cwnd_event()`、`bbr3_main()`、`bbr3_tso_segs()` -> `bbr_tso_segs_generic()`、`bbr3_skb_marked_lost()`、`bbr_run_loss_probe_recovery()`、`bbr3_undo_cwnd()`、`bbr3_ssthresh()`、`bbr3_get_info()` 與 `bbr3_set_state()`）開頭皆檢查 `if (!bbr || !bbr->initialized) return ...;`，作為縱深防禦（同時涵蓋模組化編譯情境），確保即便遭遇記憶體配置失敗也絕不觸發 kernel panic。
 
 ### 步驟 3：將 `struct tcp_congestion_ops` 凍結於 192 位元組
 
-不將 `skb_marked_lost` 欄位加入 `struct tcp_congestion_ops`，而是將該回呼函式指標存放在 `struct bbr3` 內部：
+不將 `skb_marked_lost` 欄位加入 `struct tcp_congestion_ops`，而是將該回呼函式指標存放在 `struct bbr3` 內部，並透過 `tcp_bbr_cong_ops.flags` 的專用位元 `TCP_CONG_WANTS_SKB_LOST`（`0x8`，納入 `TCP_CONG_MASK`）精確宣告需要接收通知：
 
 - 於 `bbr3_init()`：`bbr->skb_marked_lost = bbr3_skb_marked_lost;`
+- 於 `tcp_bbr_cong_ops`：在 `.flags` 加入 `TCP_CONG_WANTS_SKB_LOST`
 - 於 [`net/ipv4/tcp_input.c`](patches/0001-net-tcp-add-KMI-safe-BBRv3-with-bbr3_sock_priv.patch)（`tcp_notify_skb_loss_event()`）：
 
 ```c
-if (ca_ops && strncmp(ca_ops->name, "bbr3", 4) == 0) {
+if (ca_ops && (ca_ops->flags & TCP_CONG_WANTS_SKB_LOST)) {
 	bbr3 = bbr3_get_priv(sk);
 	if (bbr3 && bbr3->skb_marked_lost)
 		bbr3->skb_marked_lost(sk, skb);
 }
 ```
 
-同時驗證 `strncmp(ca_ops->name, "bbr3", 4) == 0` 並透過 `bbr3_get_priv(sk)` 取值，可保證：
-- 其他壅塞控制演算法（`bbr` v1、`westwood`、`cubic`、`reno`）完全不受影響，使 `CONFIG_TCP_CONG_BBR=y` 與 `CONFIG_TCP_CONG_BBR3=y` 能共存且零衝突。
+同時驗證 `ca_ops->flags & TCP_CONG_WANTS_SKB_LOST` 並透過 `bbr3_get_priv(sk)` 取值，可保證：
+- 其他壅塞控制演算法（`bbr` v1、`westwood`、`cubic`、`reno`，乃至任何名稱恰巧同字首的自訂演算法）完全不受影響，使 `CONFIG_TCP_CONG_BBR=y` 與 `CONFIG_TCP_CONG_BBR3=y` 能共存且零衝突。
 - 即使 socket 剛切換演算法或初始化失敗，`bbr3_get_priv(sk)` 仍會先驗證 `magic` 與 `owner == sk`，不會發生誤取值。
 
 ### 步驟 4：善用 Android 在 `struct tcp_sock` 的官方 KABI 預留空間（`include/linux/tcp.h`）

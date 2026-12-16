@@ -15,7 +15,7 @@ Pure GKI (`android14-6.1`) custom kernel patches, universal AnyKernel3 packaging
 - **Full Stock KMI Compatibility**: Preserves `MODVERSIONS` and keeps zero CRC drift across both Google GKI (`abi_gki_aarch64.stg`) and Pixel (`abi_gki_aarch64_pixel`) ABI symbol lists via `#ifndef __GENKSYMS__` and `ANDROID_KABI_USE` guards. Disables protected exports enforcement so stock signed `system_dlkm` / `vendor_dlkm` modules load normally.
 - **KMI-safe TCP BBRv3 (`bbr3` Default) with `bbr3_sock_priv` Safety**: Enables `CONFIG_TCP_CONG_BBR3=y` and `CONFIG_DEFAULT_BBR3=y` (`net.ipv4.tcp_congestion_control = bbr3` by default), alongside built-in `bbr` (BBRv1), `westwood` (TCP Westwood+), `cubic`, and `reno` selectable at runtime via `sysctl`. Allocates `struct bbr3` state off the 104-byte `icsk_ca_priv` space using an owner- and magic-tagged `struct bbr3_sock_priv` header to prevent pointer aliasing or double-free on passively opened `sk_clone_lock()` child sockets. See [`BBRv3.md`](BBRv3.md) for the full technical architecture, KMI workaround walkthrough, and porting guide.
 - **Default `fq` Qdisc**: Enables `CONFIG_NET_SCH_DEFAULT=y` and `CONFIG_DEFAULT_FQ=y` (`net.core.default_qdisc = fq`) for packet pacing alongside BBRv3.
-- **Built-in CAKE Qdisc (Auto-Attached on Wi-Fi Hotspot & USB Tethering)**: Enables `CONFIG_NET_SCH_CAKE=y` and automatically attaches `cake` (`diffserv3`, `triple-isolate`, `nat` via `CONFIG_NF_CONNTRACK`) whenever tethering brings up any Wi-Fi Hotspot bridge (`ap_br_*`, e.g., `ap_br_wlan2`) or USB tethering interface (`ncm[0-9]*`, `rndis[0-9]*`), and automatically tears it down when tethering turns off. All other interfaces retain `fq`. Because auto-attached interfaces default to unshaped (`unlimited`) mode, you can optionally cap bandwidth from a root shell via `tc qdisc change dev <iface> root cake bandwidth <rate>`.
+- **Built-in CAKE Qdisc (Auto-Attached on Wi-Fi Hotspot & USB Tethering)**: Enables `CONFIG_NET_SCH_CAKE=y` and automatically attaches `cake` (`diffserv3`, `triple-isolate`, `unlimited`) to egress (**client download direction**) whenever tethering brings up a Wi-Fi Hotspot bridge (`ap_br_*`, e.g., `ap_br_wlan2`) or USB tethering interface (`ncm[0-9]*`, `rndis[0-9]*`), tearing it down automatically when tethering turns off; all other interfaces retain `fq`. Auto-attached CAKE defaults to unshaped (`unlimited`) mode without LAN-side `nat` overhead because cellular throughput fluctuates widely and bridge devices (`ap_br_*`) use `IFF_NO_QUEUE` without driver backpressure. While `ncm*`/`rndis*` interfaces possess real TX queues, active bufferbloat elimination on `ap_br_*` requires setting a bandwidth cap to ~85–90% of measured hotspot download speed (e.g., `tc qdisc change dev ap_br_wlan2 root cake bandwidth 45mbit`). Stock GKI also enables `CONFIG_IFB=y` (`ifb0`/`ifb1`) for optional userspace client-upload shaping via `tc` + `mirred`.
 - **Native NTFS3 Read/Write Support**: Enables `CONFIG_NTFS3_FS=y` and `CONFIG_NTFS3_LZX_XPRESS=y` for native NTFS mounting with read/write and LZX/XPRESS decompression support.
 - **Native SMB2/SMB3 (CIFS) Network Filesystem Support**: Enables `CONFIG_CIFS=y` for kernel-level mounting of SMB2/SMB3/CIFS shares (such as NAS or Windows network folders) directly into the local filesystem.
 - **`iptables` / `ip6tables` TTL & HL Mangle**: Enables `CONFIG_IP_NF_TARGET_TTL`, `CONFIG_IP6_NF_MATCH_HL`, `CONFIG_IP6_NF_TARGET_HL`, `CONFIG_NETFILTER_XT_TARGET_HL`, and `CONFIG_NETFILTER_XT_MATCH_HL`.
@@ -38,7 +38,7 @@ Pure GKI (`android14-6.1`) custom kernel patches, universal AnyKernel3 packaging
 | Qdisc | Status | Kernel Config | Notes |
 |---|---|---|---|
 | `fq` | **Global Default** | `CONFIG_NET_SCH_FQ=y`, `CONFIG_NET_SCH_DEFAULT=y`, `CONFIG_DEFAULT_FQ=y` | Fair Queue pacing for BBRv3 / BBR |
-| `cake` | **Auto on `ap_br_*`, `ncm[0-9]*`, `rndis[0-9]*`** | `CONFIG_NET_SCH_CAKE=y` | Automatically attached to Wi-Fi Hotspot (`ap_br_*`) and USB Tethering (`ncm[0-9]*`, `rndis[0-9]*`) interfaces (`diffserv3`, `triple-isolate`, `nat`) |
+| `cake` | **Auto on `ap_br_*`, `ncm[0-9]*`, `rndis[0-9]*`** | `CONFIG_NET_SCH_CAKE=y` | Auto-attached to Wi-Fi Hotspot (`ap_br_*`) and USB Tethering (`ncm[0-9]*`, `rndis[0-9]*`) egress (`diffserv3`, `triple-isolate`, `unlimited`) |
 | `fq_codel` | Built-in | `CONFIG_NET_SCH_FQ_CODEL=y` | Fair Queuing Controlled Delay (GKI `gki_defconfig`) |
 | `codel` | Built-in | `CONFIG_NET_SCH_CODEL=y` | Controlled Delay AQM (GKI `gki_defconfig`) |
 | `htb` | Built-in | `CONFIG_NET_SCH_HTB=y` | Hierarchy Token Bucket traffic shaper |
@@ -54,6 +54,9 @@ Pure GKI (`android14-6.1`) custom kernel patches, universal AnyKernel3 packaging
 - **`iptables` / `ip6tables` TTL & HL Mangle**: `CONFIG_IP_NF_TARGET_TTL=y`, `CONFIG_IP6_NF_MATCH_HL=y`, `CONFIG_IP6_NF_TARGET_HL=y`, `CONFIG_NETFILTER_XT_TARGET_HL=y`, `CONFIG_NETFILTER_XT_MATCH_HL=y`
 - **Native NTFS3 R/W**: `CONFIG_NTFS3_FS=y`, `CONFIG_NTFS3_LZX_XPRESS=y`
 - **Native SMB2/SMB3 (CIFS) Client**: `CONFIG_CIFS=y`
+
+> [!NOTE]
+> Because Pure GKI `boot`-only leaves stock `system_dlkm` and `vendor_dlkm` untouched, `NTFS3` and `CIFS` are compiled built-in (`=y`) rather than as loadable modules, trading a modest increase in kernel `Image` size and resident attack surface for out-of-the-box filesystem support.
 
 ### Power & Runtime Defaults
 
@@ -133,6 +136,25 @@ tc qdisc | grep -E -A2 'ap_br_|ncm[0-9]|rndis[0-9]'
 su -c 'sysctl -w net.ipv4.tcp_congestion_control=bbr'       # or westwood / cubic / bbr3
 ```
 
+### Optional Runtime Smoke Tests
+
+1. **Hotspot CAKE traffic counters & optional bandwidth cap** (confirm packets traverse `ap_br_wlan2` CAKE and test shaping at ~85–90% of measured client download speed):
+
+```sh
+su -c 'tc -s qdisc show dev ap_br_wlan2'
+# Optional: cap client download (egress) for active AQM / bufferbloat control:
+su -c 'tc qdisc change dev ap_br_wlan2 root cake bandwidth 45mbit'
+```
+
+2. **BBRv3 slab leak check (`bbr3_release()` lifecycle test)**: sample `kmalloc-192` / `kmalloc-256` before and after repeatedly toggling congestion control (`bbr3` <-> `cubic` <-> `bbr`) under active TCP traffic to verify per-socket `struct bbr3` allocations do not grow unboundedly:
+
+```sh
+su -c "grep -E '^kmalloc-(192|256) ' /proc/slabinfo"
+# Toggle CC several times while generating TCP connections, wait for sockets to close, then re-check:
+su -c 'for cc in cubic bbr bbr3 cubic bbr3; do sysctl -w net.ipv4.tcp_congestion_control=$cc; sleep 2; done'
+su -c "grep -E '^kmalloc-(192|256) ' /proc/slabinfo"
+```
+
 ## Acknowledgements
 
 This project directly uses source code, design patterns, and tooling from the following open-source projects:
@@ -144,3 +166,7 @@ This project directly uses source code, design patterns, and tooling from the fo
 - **Magisk** — Static `aarch64` `magiskboot` and `busybox` binaries bundled for on-device `boot` unpacking/repacking and AVB 2.0 footer preservation ([github.com/topjohnwu/Magisk](https://github.com/topjohnwu/Magisk)).
 - **Linux Kernel Upstream Contributors** — CAKE (`net/sched/sch_cake.c`, Jonathan Morton, Toke Høiland-Jørgensen, and the Bufferbloat project), the Paragon NTFS3 filesystem driver (`fs/ntfs3`, Konstantin Komarov), and the Linux SMB3/CIFS client (`fs/smb/client`, Steve French and contributors).
 - **Google Antigravity** — AI coding assistant used for kernel patch engineering, KMI verification tooling, CI automation, and documentation.
+
+## License
+
+This repository and its Linux kernel patches are distributed under the GNU General Public License v2.0 (see [`LICENSE`](LICENSE)). Individual upstream components retain their respective original licenses (for example, `tcp_bbr3.c` is dual-licensed BSD/GPL).

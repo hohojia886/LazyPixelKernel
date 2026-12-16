@@ -1,24 +1,24 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: LazyPixelKernel <noreply@localhost>
 Date: Tue, 8 Dec 2026 21:00:59 +0000
-Subject: [PATCH 1/4] net: tcp: add KMI-safe BBRv3 with bbr3_sock_priv
+Subject: [PATCH] net: tcp: add KMI-safe BBRv3 with bbr3_sock_priv
 
 Change-Id: I035a90b98627889903811d525881cfed4ad15cd5
 ---
  include/linux/tcp.h            |    6 +-
- include/net/tcp.h              |  172 ++-
+ include/net/tcp.h              |  175 ++-
  include/uapi/linux/inet_diag.h |   25 +
  include/uapi/linux/rtnetlink.h |    4 +-
  net/ipv4/Kconfig               |   22 +
  net/ipv4/Makefile              |    1 +
  net/ipv4/tcp.c                 |    1 +
- net/ipv4/tcp_bbr3.c            | 2353 ++++++++++++++++++++++++++++++++
+ net/ipv4/tcp_bbr3.c            | 2357 ++++++++++++++++++++++++++++++++
  net/ipv4/tcp_cong.c            |    1 +
  net/ipv4/tcp_input.c           |   45 +-
  net/ipv4/tcp_minisocks.c       |    2 +
  net/ipv4/tcp_output.c          |   35 +-
  net/ipv4/tcp_rate.c            |   31 +-
- 13 files changed, 2680 insertions(+), 18 deletions(-)
+ 13 files changed, 2687 insertions(+), 18 deletions(-)
  create mode 100644 net/ipv4/tcp_bbr3.c
 
 diff --git a/include/linux/tcp.h b/include/linux/tcp.h
@@ -39,7 +39,7 @@ index 25d51652c..92b0a95e7 100644
  
  enum tsq_enum {
 diff --git a/include/net/tcp.h b/include/net/tcp.h
-index 6c4dc07c1..fc7f17a69 100644
+index 6c4dc07c1..21617e6bb 100644
 --- a/include/net/tcp.h
 +++ b/include/net/tcp.h
 @@ -382,6 +382,8 @@ static inline void tcp_dec_quickack_mode(struct sock *sk)
@@ -121,20 +121,23 @@ index 6c4dc07c1..fc7f17a69 100644
  };
  
  /* Information about inbound ACK, passed to cong_ops->in_ack_event() */
-@@ -1051,7 +1091,11 @@ enum tcp_ca_ack_event_flags {
+@@ -1051,7 +1091,14 @@ enum tcp_ca_ack_event_flags {
  #define TCP_CONG_NON_RESTRICTED 0x1
  /* Requires ECN/ECT set on all packets */
  #define TCP_CONG_NEEDS_ECN	0x2
 -#define TCP_CONG_MASK	(TCP_CONG_NON_RESTRICTED | TCP_CONG_NEEDS_ECN)
 +/* Wants notification of CE events (CA_EVENT_ECN_IS_CE, CA_EVENT_ECN_NO_CE). */
 +#define TCP_CONG_WANTS_CE_EVENTS	0x4
++/* Wants notification when an skb is marked lost (uses bbr3_sock_priv). */
++#define TCP_CONG_WANTS_SKB_LOST		0x8
 +#define TCP_CONG_MASK	(TCP_CONG_NON_RESTRICTED | \
 +			 TCP_CONG_NEEDS_ECN | \
-+			 TCP_CONG_WANTS_CE_EVENTS)
++			 TCP_CONG_WANTS_CE_EVENTS | \
++			 TCP_CONG_WANTS_SKB_LOST)
  
  union tcp_cc_info;
  
-@@ -1086,6 +1130,13 @@ struct rate_sample {
+@@ -1086,6 +1133,13 @@ struct rate_sample {
  	bool is_app_limited;	/* is sample from packet with bubble in pipe? */
  	bool is_retrans;	/* is sample from retransmission? */
  	bool is_ack_delayed;	/* is this (likely) a delayed ACK? */
@@ -148,7 +151,7 @@ index 6c4dc07c1..fc7f17a69 100644
  };
  
  struct tcp_congestion_ops {
-@@ -1173,6 +1224,14 @@ static inline char *tcp_ca_get_name_by_key(u32 key, char *buffer)
+@@ -1173,6 +1227,14 @@ static inline char *tcp_ca_get_name_by_key(u32 key, char *buffer)
  }
  #endif
  
@@ -163,7 +166,7 @@ index 6c4dc07c1..fc7f17a69 100644
  static inline bool tcp_ca_needs_ecn(const struct sock *sk)
  {
  	const struct inet_connection_sock *icsk = inet_csk(sk);
-@@ -1204,6 +1263,21 @@ static inline bool tcp_skb_sent_after(u64 t1, u64 t2, u32 seq1, u32 seq2)
+@@ -1204,6 +1266,21 @@ static inline bool tcp_skb_sent_after(u64 t1, u64 t2, u32 seq1, u32 seq2)
  	return t1 > t2 || (t1 == t2 && after(seq1, seq2));
  }
  
@@ -185,7 +188,7 @@ index 6c4dc07c1..fc7f17a69 100644
  /* These functions determine how the current flow behaves in respect of SACK
   * handling. SACK is negotiated with the peer, and therefore it can vary
   * between different flows.
-@@ -2189,6 +2263,102 @@ extern void tcp_rack_advance(struct tcp_sock *tp, u8 sacked, u32 end_seq,
+@@ -2189,6 +2266,102 @@ extern void tcp_rack_advance(struct tcp_sock *tp, u8 sacked, u32 end_seq,
  extern void tcp_rack_reo_timeout(struct sock *sk);
  extern void tcp_rack_update_reo_wnd(struct sock *sk, struct rate_sample *rs);
  
@@ -401,7 +404,7 @@ index d1c8d4beb..50f2b97be 100644
  obj-$(CONFIG_TCP_CONG_CDG) += tcp_cdg.o
  obj-$(CONFIG_TCP_CONG_CUBIC) += tcp_cubic.o
 diff --git a/net/ipv4/tcp.c b/net/ipv4/tcp.c
-index 550543e6f..3451917a6 100644
+index 373dfe5dc..7a2827cc1 100644
 --- a/net/ipv4/tcp.c
 +++ b/net/ipv4/tcp.c
 @@ -3226,6 +3226,7 @@ int tcp_disconnect(struct sock *sk, int flags)
@@ -414,10 +417,10 @@ index 550543e6f..3451917a6 100644
  	/* Clean up fastopen related fields */
 diff --git a/net/ipv4/tcp_bbr3.c b/net/ipv4/tcp_bbr3.c
 new file mode 100644
-index 000000000..bf64043eb
+index 000000000..681806c52
 --- /dev/null
 +++ b/net/ipv4/tcp_bbr3.c
-@@ -0,0 +1,2353 @@
+@@ -0,0 +1,2357 @@
 +/* BBR (Bottleneck Bandwidth and RTT) congestion control
 + *
 + * BBR is a model-based congestion control algorithm that aims for low queues,
@@ -2425,6 +2428,9 @@ index 000000000..bf64043eb
 +		bbr = kzalloc(sizeof(*bbr), gfp);
 +		if (unlikely(!bbr)) {
 +			pr_warn_ratelimited("bbr3: cannot allocate per-socket state\n");
++#ifndef MODULE
++			inet_csk(sk)->icsk_ca_ops = &tcp_reno;
++#endif
 +			return;
 +		}
 +		p->state = bbr;
@@ -2729,7 +2735,8 @@ index 000000000..bf64043eb
 +
 +
 +static struct tcp_congestion_ops tcp_bbr_cong_ops __read_mostly = {
-+	.flags		= TCP_CONG_NON_RESTRICTED | TCP_CONG_WANTS_CE_EVENTS,
++	.flags		= TCP_CONG_NON_RESTRICTED | TCP_CONG_WANTS_CE_EVENTS |
++			  TCP_CONG_WANTS_SKB_LOST,
 +	.name		= "bbr3",
 +	.owner		= THIS_MODULE,
 +	.init		= bbr3_init,
@@ -2785,7 +2792,7 @@ index d3cae4074..0f268f2ff 100644
  		icsk->icsk_ca_ops->init(sk);
  	if (tcp_ca_needs_ecn(sk))
 diff --git a/net/ipv4/tcp_input.c b/net/ipv4/tcp_input.c
-index 2e4daca9d..910f169b9 100644
+index dc5c5b48a..da7237394 100644
 --- a/net/ipv4/tcp_input.c
 +++ b/net/ipv4/tcp_input.c
 @@ -362,7 +362,7 @@ static void __tcp_ecn_check_ce(struct sock *sk, const struct sk_buff *skb)
@@ -2816,7 +2823,7 @@ index 2e4daca9d..910f169b9 100644
 +
  	tp->lost += tcp_skb_pcount(skb);
 +
-+	if (ca_ops && strncmp(ca_ops->name, "bbr3", 4) == 0) {
++	if (ca_ops && (ca_ops->flags & TCP_CONG_WANTS_SKB_LOST)) {
 +		bbr3 = bbr3_get_priv(sk);
 +		if (bbr3 && bbr3->skb_marked_lost)
 +			bbr3->skb_marked_lost(sk, skb);
@@ -2906,7 +2913,7 @@ index 2e4daca9d..910f169b9 100644
  	return 1;
  
  old_ack:
-@@ -5616,13 +5646,14 @@ static void __tcp_ack_snd_check(struct sock *sk, int ofo_possible)
+@@ -5618,13 +5648,14 @@ static void __tcp_ack_snd_check(struct sock *sk, int ofo_possible)
  
  	    /* More than one full frame received... */
  	if (((tp->rcv_nxt - tp->rcv_wup) > inet_csk(sk)->icsk_ack.rcv_mss &&
@@ -2924,7 +2931,7 @@ index 2e4daca9d..910f169b9 100644
  	    tcp_in_quickack_mode(sk) ||
  	    /* Protocol state mandates a one-time immediate ACK */
 diff --git a/net/ipv4/tcp_minisocks.c b/net/ipv4/tcp_minisocks.c
-index 0b934b6eb..963fedcac 100644
+index 22b5748a6..3fb2d8d95 100644
 --- a/net/ipv4/tcp_minisocks.c
 +++ b/net/ipv4/tcp_minisocks.c
 @@ -418,6 +418,8 @@ void tcp_ca_openreq_child(struct sock *sk, const struct dst_entry *dst)
@@ -2937,7 +2944,7 @@ index 0b934b6eb..963fedcac 100644
  		const struct tcp_congestion_ops *ca;
  
 diff --git a/net/ipv4/tcp_output.c b/net/ipv4/tcp_output.c
-index e98bea3a4..85b229b9e 100644
+index 3c9c53d9b..adb0617c5 100644
 --- a/net/ipv4/tcp_output.c
 +++ b/net/ipv4/tcp_output.c
 @@ -325,10 +325,9 @@ static void tcp_ecn_send_syn(struct sock *sk, struct sk_buff *skb)
@@ -3100,3 +3107,6 @@ index a8f6d9d06..2ba896a3e 100644
  	rs->interval_us = max(snd_us, ack_us);
  
  	/* Record both segment send and ack receive intervals */
+-- 
+2.56.1
+

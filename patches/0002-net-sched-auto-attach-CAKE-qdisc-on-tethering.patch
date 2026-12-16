@@ -7,9 +7,9 @@ Subject: [PATCH] net: sched: auto-attach CAKE qdisc on Wi-Fi hotspot and USB
 Change-Id: Ifa8ce049e5c3166cf43212f219b009f100a447fb
 ---
  include/net/sch_generic.h | 17 +++++++++++++++++
- net/sched/sch_cake.c      |  9 ++++++++-
+ net/sched/sch_cake.c      |  5 ++++-
  net/sched/sch_generic.c   |  9 +++++++--
- 3 files changed, 32 insertions(+), 3 deletions(-)
+ 3 files changed, 28 insertions(+), 3 deletions(-)
 
 diff --git a/include/net/sch_generic.h b/include/net/sch_generic.h
 index 42a44365b..09b7e7101 100644
@@ -40,21 +40,10 @@ index 42a44365b..09b7e7101 100644
  static inline const struct Qdisc_ops *
  get_default_qdisc_ops(const struct net_device *dev, int ntx)
 diff --git a/net/sched/sch_cake.c b/net/sched/sch_cake.c
-index c6c03f758..f7bc173cd 100644
+index e210a676d..e619216aa 100644
 --- a/net/sched/sch_cake.c
 +++ b/net/sched/sch_cake.c
-@@ -2736,6 +2736,10 @@ static int cake_init(struct Qdisc *sch, struct nlattr *opt,
- 	sch->limit = 10240;
- 	q->tin_mode = CAKE_DIFFSERV_DIFFSERV3;
- 	q->flow_mode  = CAKE_FLOW_TRIPLE;
-+#if IS_BUILTIN(CONFIG_NET_SCH_CAKE) && IS_ENABLED(CONFIG_NF_CONNTRACK)
-+	if (!opt && is_tether_cake_dev(qdisc_dev(sch)))
-+		q->flow_mode |= CAKE_FLOW_NAT_FLAG;
-+#endif
- 
- 	q->rate_bps = 0; /* unlimited by default */
- 
-@@ -3117,7 +3121,10 @@ static const struct Qdisc_class_ops cake_class_ops = {
+@@ -3114,7 +3114,10 @@ static const struct Qdisc_class_ops cake_class_ops = {
  	.walk		=	cake_walk,
  };
  
