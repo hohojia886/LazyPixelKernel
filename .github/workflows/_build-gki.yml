@@ -318,3 +318,20 @@ jobs:
             --title "LazyPixelKernel GKI ${KVER} (${BRANCH_MONTH} ${REV})" \
             --notes-file /tmp/release-notes.md \
             "$LATEST_FLAG"
+
+  cleanup:
+    needs: [check, build]
+    if: always() && needs.check.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    name: Clean up superseded releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Keep only the latest release per kernel version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 ./scripts/cleanup-old-releases.py --repo "$GITHUB_REPOSITORY"
+
