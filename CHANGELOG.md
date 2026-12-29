@@ -2,20 +2,20 @@
 
 English | [繁體中文](CHANGELOG_ZHT.md)
 
-This file records the architectural baseline, non-obvious design constraints, and chronological change history of `LazyPixelKernel`. It is structured so future AI coding agents and human maintainers can quickly reconstruct intent, invariants, and trade-offs before modifying code.
+This file records `LazyPixelKernel`'s technical architecture, non-obvious design invariants, built-in kernel options, patch inventory, local build and verification commands, and chronological release history. It is structured so future AI coding agents and human maintainers can quickly reconstruct intent, invariants, and trade-offs before modifying code. Everyday installation instructions live in [README.md](README.md); BBRv3 architecture details live in [BBRv3.md](BBRv3.md).
 
 ---
 
-## Format & Maintenance Guide (For AI Agents and Maintainers)
+## Maintenance Convention
 
-When making non-trivial changes to this repository, prepend a new dated section (`## [YYYY-MM-DD] <Short Title>`) right below **Repository Invariants & Non-Obvious Design Decisions**, using these subsections:
+For every non-trivial change, prepend a new dated section (`## [YYYY-MM-DD] <Short Title>`) below **Technical Reference**, documenting:
 
-- **Summary**: 1–3 sentences stating what changed and why.
-- **Changes**: Bullet list grouped by component (`patches/`, `scripts/`, `packaging/`, `.github/workflows/`, docs) with exact file paths, symbol/config names, and pinned versions/SHAs/checksums where applicable.
-- **Rationale & Rejected Suggestions**: Any design trade-offs or external recommendations intentionally declined (and why).
-- **Verification**: Exact commands/checks executed and observed outcomes.
+- **Summary** — 1–3 sentences stating what changed and why.
+- **Changes** — Bullet list grouped by component (`patches/`, `scripts/`, `packaging/`, `.github/workflows/`, docs) with exact file paths, symbol/config names, and pinned versions/SHAs/checksums where applicable.
+- **Rationale & Rejected Suggestions** — Key trade-offs or external recommendations intentionally declined (and why).
+- **Verification** — Exact commands/checks executed, CI run IDs/URLs, and observed outcomes.
 
-Keep this file strictly factual, concise, and in English (except the line-3 language switcher) and mirror every update in [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md) (Traditional Chinese) alongside [`README.md`](README.md) and [`BBRv3.md`](BBRv3.md).
+Keep this file strictly factual, concise, and in English (except the line-3 language switcher), and keep [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md) synchronized.
 
 ---
 
@@ -57,10 +57,178 @@ Before altering patches, Kconfig flags, packaging scripts, or workflows, preserv
    - Workflow triggers: scheduled cron (`build-6.1.yml`) + `workflow_dispatch` only; **never** add a `push` trigger.
    - Build flags: keep `--config=stamp --config=fast --lto=thin` and cache **only** `/tmp/pkg_cache` (never Bazel/Kleaf outputs).
    - Window policy: track latest `4` certified `android14-6.1-YYYY-MM` branches (`scripts/check-upstream.sh`), rebuilding missing releases sequentially in ascending month order (`max-parallel: 1`).
-   - File permissions: keep mode `100755` on `packaging/make-zip.sh`, `scripts/apply-patches.sh`, `scripts/check-upstream.sh`, and `scripts/verify-kernel.py`.
+   - Release retention policy: [`scripts/cleanup-old-releases.py`](scripts/cleanup-old-releases.py) retains only the newest published release per `<kver>`, deleting older `rN`/`-bN` releases and tag refs while skipping drafts and non-standard tags.
+   - File permissions: keep mode `100755` on all 5 scripts (`packaging/make-zip.sh`, `scripts/apply-patches.sh`, `scripts/check-upstream.sh`, `scripts/cleanup-old-releases.py`, and `scripts/verify-kernel.py`).
    - Do not rename `patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch`.
    - License: GNU General Public License v2.0 in [`LICENSE`](LICENSE).
    - Keep English docs (`README.md`, `BBRv3.md`, `CHANGELOG.md` — 100% English except line-3 switcher) and Traditional Chinese docs (`README_ZHT.md`, `BBRv3_ZHT.md`, `CHANGELOG_ZHT.md`) synchronized.
+
+---
+
+## Technical Reference
+
+### Patch Inventory (4 Active Patches)
+
+1. `patches/0001-net-tcp-add-KMI-safe-BBRv3-with-bbr3_sock_priv.patch` — KMI-safe TCP BBRv3 with `bbr3_sock_priv` lifecycle guard, `#ifndef MODULE` `&tcp_reno` OOM fallback, and `TCP_CONG_WANTS_SKB_LOST` (`0x8`) flag (see [`BBRv3.md`](BBRv3.md) / [`BBRv3_ZHT.md`](BBRv3_ZHT.md)).
+2. `patches/0003-arm64-gki_defconfig-enable-TTL-HL-BBRv3-default-CAKE.patch` — Enables `bbr3` default (`bbr`/`westwood`/`cubic`/`reno`), default `fq` qdisc, TTL/HL netfilter targets & matches, built-in `NTFS3` (LZX/XPRESS) and `CIFS`, `WQ_POWER_EFFICIENT_DEFAULT=y`, and `KFENCE_DEFERRABLE=y` (`CONFIG_NET_SCH_CAKE=y` removed on `2026-12-16`; filename preserved for link stability; `CRYPTO_CCM`/`CMAC`/`MD5` omitted due to `CIFS` `select` + Kleaf `check_defconfig`).
+3. `patches/0004-gki-disable-protected-exports-enforcement.patch` — Empties `gki_protected_exports_symbols` (`size=0`) so stock Google-signed `system_dlkm` modules load without `-EACCES` in `boot`-only mode.
+4. `patches/0005-kernel-optimize-power-and-network-defaults.patch` — Sets `sysctl_tcp_slow_start_after_idle = 0` and `sysctl_stat_interval = 5 * HZ` while keeping `net.ipv4.tcp_ecn` at AOSP stock (`2`).
+
+*(Note: `0002-net-sched-auto-attach-CAKE-qdisc-on-tethering.patch` was removed on `2026-12-16`.)*
+
+### Built-in Kernel Options
+
+#### TCP Congestion Control (`net.ipv4.tcp_congestion_control`)
+
+| Algorithm | Status | Kernel Config | Notes |
+|---|---|---|---|
+| `bbr3` | **Default** | `CONFIG_TCP_CONG_BBR3=y`, `CONFIG_DEFAULT_BBR3=y` | BBRv3 with `bbr3_sock_priv` lifecycle guard |
+| `bbr` | Built-in | `CONFIG_TCP_CONG_BBR=y` | Original BBRv1 |
+| `westwood` | Built-in | `CONFIG_TCP_CONG_WESTWOOD=y` | TCP Westwood+ for wireless and cellular loss resilience |
+| `cubic` | Built-in | `CONFIG_TCP_CONG_CUBIC=y` | Standard Linux CUBIC |
+| `reno` | Built-in | Always built in | Baseline TCP Reno |
+
+#### Packet Schedulers / Qdiscs (`net.core.default_qdisc` & `tc qdisc`)
+
+| Qdisc | Status | Kernel Config | Notes |
+|---|---|---|---|
+| `fq` | **Global Default** | `CONFIG_NET_SCH_FQ=y`, `CONFIG_NET_SCH_DEFAULT=y`, `CONFIG_DEFAULT_FQ=y` | Fair Queue pacing for BBRv3 / BBR |
+| `fq_codel` | Built-in | `CONFIG_NET_SCH_FQ_CODEL=y` | Fair Queuing Controlled Delay (GKI `gki_defconfig`) |
+| `codel` | Built-in | `CONFIG_NET_SCH_CODEL=y` | Controlled Delay AQM (GKI `gki_defconfig`) |
+| `htb` | Built-in | `CONFIG_NET_SCH_HTB=y` | Hierarchy Token Bucket traffic shaper |
+| `prio` | Built-in | `CONFIG_NET_SCH_PRIO=y` | Priority band scheduler |
+| `multiq` | Built-in | `CONFIG_NET_SCH_MULTIQ=y` | Hardware multi-queue scheduler |
+| `sfq` | Built-in | `CONFIG_NET_SCH_SFQ=y` | Stochastic Fairness Queueing |
+| `tbf` | Built-in | `CONFIG_NET_SCH_TBF=y` | Token Bucket Filter rate limiter |
+| `netem` | Built-in | `CONFIG_NET_SCH_NETEM=y` | Network emulator |
+| `ingress` / `clsact` | Built-in | `CONFIG_NET_SCH_INGRESS=y` | Ingress qdisc and ingress/egress BPF/filter hook (`clsact`) |
+
+#### Netfilter & Filesystem Extras
+
+- **`iptables` / `ip6tables` TTL & HL Mangle**: `CONFIG_IP_NF_TARGET_TTL=y`, `CONFIG_IP6_NF_MATCH_HL=y`, `CONFIG_IP6_NF_TARGET_HL=y`, `CONFIG_NETFILTER_XT_TARGET_HL=y`, `CONFIG_NETFILTER_XT_MATCH_HL=y`
+- **Native NTFS3 R/W**: `CONFIG_NTFS3_FS=y`, `CONFIG_NTFS3_LZX_XPRESS=y`
+- **Native SMB2/SMB3 (CIFS) Client**: `CONFIG_CIFS=y`
+
+> [!NOTE]
+> Because Pure GKI `boot`-only leaves stock `system_dlkm` and `vendor_dlkm` untouched, `NTFS3` and `CIFS` are compiled built-in (`=y`) rather than as loadable modules, trading a modest increase in kernel `Image` size and resident attack surface for out-of-the-box filesystem support.
+
+#### Power & Runtime Defaults
+
+| Parameter | Default | Override Method | Notes |
+|---|---|---|---|
+| `kfence.deferrable` | `Y` | Kernel cmdline (`kfence.deferrable=0`) | Enabled via `CONFIG_KFENCE_DEFERRABLE=y`; prevents KFENCE from waking idle CPUs every 500ms |
+| `workqueue.power_efficient` | `Y` | Kernel cmdline (`workqueue.power_efficient=0`) | Enabled via `CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`; runs `WQ_POWER_EFFICIENT` queues unbound on already-awake CPUs |
+| `net.ipv4.tcp_slow_start_after_idle` | `0` | `sysctl -w net.ipv4.tcp_slow_start_after_idle=1` | Prevents cwnd reset after idle on `cubic`/`westwood`/`reno` (`bbr3`/`bbr` handle idle restart natively) |
+| `vm.stat_interval` | `5` | `sysctl -w vm.stat_interval=1` | 5-second vmstat update interval (up from 1s `HZ`) |
+
+### Automation, Tooling & Pins
+
+- **`.github/workflows/build-6.1.yml` & [`.github/workflows/_build-gki.yml`](.github/workflows/_build-gki.yml):** Scheduled every **Tuesday at `03:23 UTC` and Friday at `05:20 UTC`** (`23 3 * * 2`, `20 5 * * 5`), resolving the latest `window: 4` certified `common-android14-6.1-YYYY-MM` branches via [`scripts/check-upstream.sh`](scripts/check-upstream.sh) (skipping uncertified months until Google tags `_r1`). Builds missing releases sequentially in ascending month order (`max-parallel: 1`) with Kleaf (`--config=stamp --config=fast --lto=thin`), packages boot-only AnyKernel3 archives (`lazy-pixel-kernel-gki-<KVER>-r<N>.zip`), verifies them via [`scripts/verify-kernel.py`](scripts/verify-kernel.py), publishes GitHub Releases (`v<KVER>-<YYYY-MM>-r<N>`, `--latest` on the newest branch only), and runs the `cleanup` job via [`scripts/cleanup-old-releases.py`](scripts/cleanup-old-releases.py).
+- **Manual upstream queries:**
+  - `./scripts/check-upstream.sh --window 4 --json`
+  - `./scripts/check-upstream.sh --branch <manifest-branch>`
+- **Manual workflow dispatch:** Open **Build LazyPixelKernel GKI 6.1** → **Run workflow** (optional `manifest_branch` override, e.g. `common-android14-6.1-2026-06`, or `force_build`).
+- **Pinned external tooling & Actions:**
+  - `AnyKernel3`: `41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1` (`AK3_SHA256=792b37fec7d1221570a4f1deb777a2d2cb8261596b1465a70bd7abfb30e268a2`)
+  - `Magisk`: `v31.0` (`MAGISK_SHA256=2c8a488b9a5293e578e95ae4f07e3c57aba4feec4a52ca4dd852a2692d6dd4e8`)
+  - `git-repo`: `v2.71` (`REPO_SHA256=05f571deafd6ed6da0d20fa707dde29aa5624dbf35553d697a40dbdd4c8d178a`)
+  - `actions/checkout@11d5960a326750d5838078e36cf38b85af677262` (`v4.4.0`)
+  - `actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830` (`v4.3.0`)
+  - `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` (`v4.6.2`)
+
+### Local Build & Verification
+
+```bash
+repo init -u https://android.googlesource.com/kernel/manifest -b common-android14-6.1-2026-09 --depth=1
+repo sync -c --no-tags --no-clone-bundle -j"$(nproc)"
+git -C ./common fetch --depth=1 https://android.googlesource.com/kernel/common refs/tags/android14-6.1-2026-09_r11
+git -C ./common checkout --detach FETCH_HEAD
+
+/path/to/LazyPixelKernel/scripts/apply-patches.sh ./common /path/to/LazyPixelKernel/patches
+tools/bazel build --config=stamp --config=fast --lto=thin //common:kernel_aarch64 //common:kernel_aarch64_gki_artifacts
+
+/path/to/LazyPixelKernel/packaging/make-zip.sh --kernel-tree "$PWD" --out-dir ./out --cache-dir /tmp/pkg_cache --rev r11
+unzip -p /tmp/pkg_cache/Magisk-v31.0.apk "lib/x86_64/libmagiskboot.so" > /tmp/magiskboot-x86_64
+chmod +x /tmp/magiskboot-x86_64
+python3 /path/to/LazyPixelKernel/scripts/verify-kernel.py \
+  --kernel-tree "$PWD" \
+  --expected-kver 6.1.176 \
+  --zip ./out/lazy-pixel-kernel-gki-6.1.176-r11.zip \
+  --magiskboot /tmp/magiskboot-x86_64
+```
+
+### Developer On-Device Verification & Smoke Tests
+
+```sh
+cat /proc/version
+cat /proc/sys/net/core/default_qdisc                         # fq
+cat /proc/sys/net/ipv4/tcp_available_congestion_control     # contains reno, bbr3, bbr, westwood, cubic
+cat /proc/sys/net/ipv4/tcp_congestion_control               # defaults to bbr3
+cat /sys/module/kfence/parameters/deferrable                # Y
+cat /sys/module/workqueue/parameters/power_efficient        # Y
+cat /proc/sys/net/ipv4/tcp_slow_start_after_idle            # 0
+cat /proc/sys/vm/stat_interval                              # 5
+grep -E 'ntfs3|cifs|smb3' /proc/filesystems
+```
+
+Runtime TCP congestion control switching:
+
+```sh
+su -c 'sysctl -w net.ipv4.tcp_congestion_control=bbr'       # or westwood / cubic / bbr3
+```
+
+Optional BBRv3 slab leak check (`bbr3_release()` lifecycle test) — sample `kmalloc-192` / `kmalloc-256` before and after repeatedly toggling congestion control (`bbr3` <-> `cubic` <-> `bbr`) under active TCP traffic to verify per-socket `struct bbr3` allocations do not grow unboundedly:
+
+```sh
+su -c "grep -E '^kmalloc-(192|256) ' /proc/slabinfo"
+# Toggle CC several times while generating TCP connections, wait for sockets to close, then re-check:
+su -c 'for cc in cubic bbr bbr3 cubic bbr3; do sysctl -w net.ipv4.tcp_congestion_control=$cc; sleep 2; done'
+su -c "grep -E '^kmalloc-(192|256) ' /proc/slabinfo"
+```
+
+---
+
+## [2026-12-29] Simplify README for End Users & Consolidate Technical Reference into Changelog
+
+### Summary
+Reorganized `README.md` / `README_ZHT.md` and `CHANGELOG.md` / `CHANGELOG_ZHT.md` to match the end-user vs. developer separation used in `ArisePixelKernel` (`17-qpr2`). Technical details were relocated intact into `CHANGELOG*.md` rather than deleted, and the `2026-12-21` release-cleanup change (`5a17ce2`) was recorded in history.
+
+### Changes
+- **[`README.md`](README.md) & [`README_ZHT.md`](README_ZHT.md)**
+  - Streamlined into plain-language end-user guides: supported devices table, `6.1.x` version-matching warning, highlights, 3-step install guide, **Root Compatibility**, **Monthly System Updates & Returning to Stock**, **Releases & Automatic Updates**, **Credits & Acknowledgements**, **Disclaimer**, and **License**.
+  - Removed raw Kconfig flags, internal C/ABI symbols, `repo init`/`bazel build` commands, and `/proc/slabinfo` smoke tests from the landing READMEs.
+- **[`CHANGELOG.md`](CHANGELOG.md) & [`CHANGELOG_ZHT.md`](CHANGELOG_ZHT.md)**
+  - Added **Technical Reference** section housing the active 4-patch inventory, built-in kernel option tables, `NTFS3`/`CIFS` `=y` note, CI/tooling pins, local build & verification commands, and developer on-device verification / BBRv3 slab leak smoke tests.
+  - Updated Invariant #7 to document per-`kver` release retention (`scripts/cleanup-old-releases.py`) and mode `100755` across all 5 scripts.
+  - Added the `[2026-12-21]` changelog entry documenting commit `5a17ce2`.
+
+### Rationale & Rejected Suggestions
+- Keeping low-level Kconfig tables, ABI notes, and Bazel commands in `README.md` overwhelmed non-developer users looking to install a ZIP. Separating user guidance (`README*.md`) from maintainer/AI technical reference (`CHANGELOG*.md`) mirrors `ArisePixelKernel` without losing any repository knowledge.
+
+### Verification
+- Checked bilingual purity (zero CJK outside line-3 switcher in English docs; no Simplified Chinese variants in `_ZHT` docs), absence of low-level jargon in `README*.md`, relative markdown links, preservation of all historical changelog entries, `git status` scope (4 doc files only), and `100755` permissions on all 5 scripts.
+
+---
+
+## [2026-12-21] Auto-Clean Superseded Releases per Kernel Version (`5a17ce2`)
+
+### Summary
+Added automatic cleanup of superseded GitHub Releases and git tags per kernel version after builds succeed so each distinct `6.1.x` kernel version keeps only its newest published release.
+
+### Changes
+- **`scripts/cleanup-old-releases.py`** (mode `100755`)
+  - Fetches published non-draft releases via `gh release list --json tagName,isDraft,isLatest`, parses tags matching `^v(?P<kver>\d+\.\d+\.\d+)-(?P<month>\d{4}-\d{2})-r(?P<rev>\d+)(?:-b(?P<build>\d+))?$`, skips drafts and non-standard tags, groups by `<kver>`, and sorts descending by integer `(month, rev, build)`.
+  - Keeps the newest release per `<kver>` and deletes older releases (`gh release delete --yes`) and corresponding tag refs (`DELETE repos/<repo>/git/refs/tags/<tag>`). Supports `--dry-run` and writes summaries to `$GITHUB_STEP_SUMMARY`.
+- **`.github/workflows/_build-gki.yml`**
+  - Added `cleanup` job (`runs-on: ubuntu-24.04`, `timeout-minutes: 5`, pinned `actions/checkout@11d5960a326750d5838078e36cf38b85af677262`) gated by `if: always() && needs.check.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')`.
+
+### Rationale & Rejected Suggestions
+- Prevents duplicate `rN` releases from accumulating for the same `<kver>` while preserving one latest release for every distinct kernel version (`1A` retention policy — older `kver` branches outside the 4-branch window are not pruned).
+- Gating cleanup on `build` succeeding (or being skipped) ensures older releases are never deleted when a newer build fails.
+
+### Verification
+- Passed `python3 -m py_compile`, Ruby YAML validation, `plan_cleanup()` unit tests (`r2` vs `r11`, `-b5` vs `-b12`, cross-month same `kver`, draft and non-standard tag skipping), and live `--dry-run`.
+- Confirmed in production GitHub Actions runs `50708563713`, `51034784682`, and `51783847041`, maintaining exactly 4 clean releases: `v6.1.182-2026-12-r3` (`Latest`), `v6.1.176-2026-09-r12`, `v6.1.172-2026-06-r23`, and `v6.1.162-2026-03-r28`.
 
 ---
 
